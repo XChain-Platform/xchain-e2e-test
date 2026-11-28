@@ -34,7 +34,7 @@
  * A raw grep for `await sleep(` conflates the two and lands around 178 hits,
  * which is why counting it that way produced a number nobody could act on. This
  * gate counts only the fixed-settle shape, freezes it at a committed baseline,
- * and fails when the count rises. It does NOT remediate the existing ones; it
+ * and fails when the count differs. It does NOT remediate the existing ones; it
  * stops the pile growing while they are paid down onto the wait helpers that
  * already exist (`_waitFor` in src/db/wait.js and its `waitForX` wrappers in src/db/*.js,
  * test/helpers/stakeHelper.js).
@@ -189,6 +189,12 @@ function writeBaseline(hits) {
     return 0
 }
 
+function ratchetVerdict(count, baseline) {
+    if (count > baseline) return { relation: 'above', exitCode: 1 }
+    if (count < baseline) return { relation: 'below', exitCode: 1 }
+    return { relation: 'at', exitCode: 0 }
+}
+
 function main() {
     const args  = process.argv.slice(2)
     const files = walk(SCAN_DIR, []).sort()
@@ -220,7 +226,8 @@ function main() {
         unbalanced.forEach((f) => console.error(`  ${f}`))
     }
 
-    if (hits.length > baseline) {
+    const verdict = ratchetVerdict(hits.length, baseline)
+    if (verdict.relation === 'above') {
         console.error(`sleep-flake: ${hits.length} fixed-settle sleep call sites, baseline ${baseline}.`)
         console.error('A fixed `await sleep(n)` or `await new Promise(r => setTimeout(r, n))` before an')
         console.error('assertion passes or fails on how busy the venue is.')
@@ -230,13 +237,14 @@ function main() {
         // Which site is new cannot be told from a list of every site, so print
         // the count and the command rather than 100 lines of unchanged debt.
         console.error('List every counted site: node bin/check-sleep-flake.js --list')
-        return 1
+        return verdict.exitCode
     }
 
-    if (hits.length < baseline) {
-        console.log(`sleep-flake: ${hits.length} fixed-settle sleep call sites, below the baseline of ${baseline}.`)
-        console.log(`Lower it: node bin/check-sleep-flake.js --write-baseline`)
-        return 0
+    if (verdict.relation === 'below') {
+        console.error(`sleep-flake: ${hits.length} fixed-settle sleep call sites, below the baseline of ${baseline}.`)
+        console.error('Lower the baseline in the same change that removed the sleeps:')
+        console.error('  node bin/check-sleep-flake.js --write-baseline')
+        return verdict.exitCode
     }
 
     console.log(`sleep-flake: ${hits.length} fixed-settle sleep call sites, at the baseline of ${baseline}.`)
@@ -245,4 +253,4 @@ function main() {
 
 if (require.main === module) process.exit(main())
 
-module.exports = { blankNonCode, loopMask, scanSource, scanFile, main }
+module.exports = { blankNonCode, loopMask, scanSource, scanFile, ratchetVerdict, main }

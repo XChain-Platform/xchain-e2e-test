@@ -323,19 +323,21 @@ function createRailEnv(coin, network, code, chainEnv, db, isolated) {
 
 function createRailGlobals(rail, nodeCreds) {
     const { coin, network, code, host, db } = rail;
+    const nodeConnector = new BlockchainConnector(host, rail.ports.node, nodeCreds.user, nodeCreds.pass);
     return {
         COIN: coin,
         NETWORK: network,
         NETWORK_OBJECT: CryptoNetworks.getBitcoinJsNetwork(coin + '-' + network),
         COIN_CODE: code,
-        nodeConnector: new BlockchainConnector(host, rail.ports.node, nodeCreds.user, nodeCreds.pass),
+        nodeConnector,
         utxoTrackerConnector: new XChainUtxoTrackerConnector(host, rail.ports.tracker),
         encoderConnector: new XChainEncoderConnector(host, rail.ports.encoder, process.env[code + '_ENCODER_API_KEY'] || process.env.ENCODER_API_KEY || null),
         decoderConnector: new XChainDecoderConnector(host, rail.ports.decoder),
         indexerConnector: new XChainIndexerConnector(host, rail.ports.indexer, process.env[code + '_INDEXER_API_KEY'] || process.env.INDEXER_API_KEY || null),
         explorerConnector: new XChainExplorerConnector(host, rail.ports.explorer),
         indexerDatabase: new Database(db.host, db.port, db.name, db.user, db.pass),
-        regtestMinerConnector: new RegtestMinerConnector(host, rail.ports.miner, process.env[code + '_MINER_API_KEY'] || process.env.MINER_API_KEY || null),
+        regtestMinerConnector: new RegtestMinerConnector(host, rail.ports.miner,
+            process.env[code + '_MINER_API_KEY'] || process.env.MINER_API_KEY || null, nodeConnector),
     };
 }
 

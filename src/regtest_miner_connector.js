@@ -38,10 +38,11 @@ function pingTimeout(budgetMs) {
 }
 
 class RegtestMinerConnector {
-    constructor(url, port, apiKey = null) {
+    constructor(url, port, apiKey = null, nodeConnector = null) {
         this.url = "http://"+url+":"+port
         this.port = port
         this.apiKey = apiKey || null
+        this.nodeConnector = nodeConnector || null
         // Mirror the regtest-miner's opt-in MINER_API_KEY (x-api-key header, 401 on
         // mismatch): when a key is configured, attach it to every request so an
         // authenticated miner does not 401 the e2e harness. No key -> no header,
@@ -93,8 +94,8 @@ class RegtestMinerConnector {
     }
 
     // Build a connector for a full endpoint URL, for callers that hold a URL, not a host and port.
-    static fromUrl(url, apiKey = null) {
-        const connector = new RegtestMinerConnector('', '', apiKey)
+    static fromUrl(url, apiKey = null, nodeConnector = null) {
+        const connector = new RegtestMinerConnector('', '', apiKey, nodeConnector)
         connector.url = url
         connector.port = null
         return connector
@@ -241,21 +242,16 @@ class RegtestMinerConnector {
             // clock pin that never happened.
             return this.unwrap(response)
         } catch (e) {
-            // Miner sidecars predating set_mock_time answer "Method not found", and a
-            // long-lived venue routinely runs one chain's miner older than another's
-            // (one venue's LTC/DOGE miners lagged BTC's by days). Every clock-driven
-            // drill family would then be BTC-only for a reason that has nothing to do
-            // with the chain. setmocktime is a node-level control, so going straight to
-            // the node produces the identical effect where its RPC port is published;
-            // where it is not, the original miner error stands.
-            if (!this.isMissingMethod(e) || !global.nodeConnector)
+            // Bind the fallback to this miner's node so another rail cannot receive
+            // the clock change. Without a bound node, keep the original miner error.
+            if (!this.isMissingMethod(e) || !this.nodeConnector)
                 throw e
             if (!RegtestMinerConnector['_mockTimeFallbackAnnounced']) {
                 RegtestMinerConnector['_mockTimeFallbackAnnounced'] = true
                 logger.info('RegtestMinerConnector: miner has no set_mock_time; ' +
                     'driving setmocktime through the node RPC instead')
             }
-            return await global.nodeConnector['_rpc']('setmocktime', [Number(timestamp)])
+            return await this.nodeConnector['_rpc']('setmocktime', [Number(timestamp)])
         }
     }
 
