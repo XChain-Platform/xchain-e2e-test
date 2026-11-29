@@ -23,6 +23,8 @@
 
 'use strict'
 
+delete process.env.E2E_GAS_BOOTSTRAP
+
 const assert = require('assert')
 const cryptoHelper = require('../helpers/core/cryptoHelper')
 const transactionHelper = require('../helpers/core/transactionHelper')
