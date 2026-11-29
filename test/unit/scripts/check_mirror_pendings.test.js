@@ -279,3 +279,5 @@ describe('check-mirror-pendings', function () {
     registerCensusLineCases()
     registerReasonSourceCases()
 })
+
+require('./check_mirror_pendings_more.test')
