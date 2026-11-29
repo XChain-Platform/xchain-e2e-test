@@ -147,6 +147,7 @@ async function quoteExecute(wire) {
 async function sendWithNativeFee(wire, feeSats) {
     return transactionHelper.createAndSendTransaction(
         caller,
+        // stake-teardown-ok: Broadcast only an EXECUTE wire from this helper.
         wire,
         null,
         [{ address: feeDestination, value: feeSats }],

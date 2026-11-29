@@ -83,7 +83,9 @@ async function broadcastBooked(addressInfo, msg, bookStake){
     let booking = null
     const book = () => booking || (booking = bookStake())
     const txHash = await transactionHelper.createAndSendTransaction(
-        addressInfo, msg, null, [], null, null, false, { onBroadcast: book })
+        addressInfo,
+        // stake-teardown-ok: Book this STAKE through the broadcast callback.
+        msg, null, [], null, null, false, { onBroadcast: book })
     return { txHash, booking: book() }
 }
 
