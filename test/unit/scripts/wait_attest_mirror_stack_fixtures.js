@@ -13,7 +13,7 @@
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
-const { execFileSync, spawnSync } = require('child_process')
+const { spawnSync } = require('child_process')
 
 const HELPER = path.join(__dirname, '..', '..', '..', 'bin', 'wait-attest-mirror-stack.js')
 
@@ -57,12 +57,4 @@ function useStackFixture (healthyBody) {
     return { fixtureRoot: () => fixtureRoot, runFixture, installFakeMariadb }
 }
 
-function committedSqlFiles (sqlDir) {
-    const root = execFileSync('git', ['-C', sqlDir, 'rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim()
-    const prefix = path.relative(root, fs.realpathSync(sqlDir))
-    const names = execFileSync('git', ['-C', root, 'ls-tree', '-r', '--name-only', 'HEAD', '--', prefix], { encoding: 'utf8' })
-        .trim().split('\n').filter((name) => name.endsWith('.sql'))
-    return names.map((name) => execFileSync('git', ['-C', root, 'show', 'HEAD:' + name], { encoding: 'utf8' }))
-}
-
-module.exports = { committedSqlFiles, useStackFixture }
+module.exports = { useStackFixture }
