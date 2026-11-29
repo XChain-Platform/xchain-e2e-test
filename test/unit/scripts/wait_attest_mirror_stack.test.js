@@ -14,7 +14,7 @@ const assert = require('assert')
 const fs = require('fs')
 const path = require('path')
 const ready = require('../../../bin/wait-attest-mirror-stack')
-const { useStackFixture } = require('./wait_attest_mirror_stack_fixtures')
+const { committedSqlFiles, useStackFixture } = require('./wait_attest_mirror_stack_fixtures')
 
 // A literal, so a change to the pinned table list has to touch this test too.
 const PINNED_TABLE_COUNT = 8
@@ -353,11 +353,8 @@ describe('attest-mirror stack readiness: pinned tables against the indexer schem
     })
 
     it('finds a CREATE TABLE for every pinned table in the sibling indexer schema', function () {
-        const { siblingCheckout, skipOrFail } = require('../../helpers/sibling_checkout')
-        if (!skipOrFail(this, siblingCheckout(__dirname, INDEXER_SQL_DIR), 'the pinned indexer table guard')) return
         const created = new Set()
-        for (const name of fs.readdirSync(INDEXER_SQL_DIR).filter((f) => f.endsWith('.sql'))) {
-            const sql = fs.readFileSync(path.join(INDEXER_SQL_DIR, name), 'utf8')
+        for (const sql of committedSqlFiles(INDEXER_SQL_DIR)) {
             for (const m of sql.matchAll(/CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?`?(\w+)`?/gi)) created.add(m[1].toLowerCase())
         }
         assert.deepStrictEqual(ready.REQUIRED_INDEXER_TABLES.filter((t) => !created.has(t)), [])
