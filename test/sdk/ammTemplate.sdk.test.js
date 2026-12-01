@@ -69,6 +69,10 @@ const DEC = 8;             // divisible pair so swap output (a fraction) is repr
 const LIQ = 10000;         // deposited per side for the initial liquidity
 const SWAP_IN = 1000;      // tokenA sold into the pool
 const MINT_A = LIQ + SWAP_IN; // provider also funds the swap from the same address
+// amm >= 1.4 locks MINIMUM_LIQUIDITY of the first deposit's shares: counted in totalShares, never minted.
+const MIN_LIQ = 0.001;
+const LP_SHARES = Number((LIQ - MIN_LIQ).toFixed(3));
+const near = (want) => (v) => Math.abs(v - want) < 1e-6;
 
 let sdk, lp, tokenA, tokenB, lpTick, contractIndex;
 
@@ -158,9 +162,9 @@ async function testAddLiquidityMintsShares() {
         expect(Number(await readState(sdk, contractIndex, 'reserveA')), 'reserveA').to.equal(LIQ);
         expect(Number(await readState(sdk, contractIndex, 'reserveB')), 'reserveB').to.equal(LIQ);
         const shares = Number(await readState(sdk, contractIndex, 'totalShares'));
-        expect(shares, 'totalShares = sqrt(depA*depB)').to.equal(LIQ);
-        // The LP tick is a real tick credited to the provider.
-        expect(await waitForBalance(sdk, lp.address, lpTick, LIQ), 'provider holds LP shares').to.equal(LIQ);
+        expect(shares, 'totalShares = sqrt(depA*depB), locked minimum included').to.equal(LIQ);
+        // The LP tick is a real tick credited to the provider, less the locked minimum.
+        expect(await waitForBalance(sdk, lp.address, lpTick, near(LP_SHARES)), 'provider holds LP shares minus locked minimum').to.be.closeTo(LP_SHARES, 1e-6);
 }
 
 async function testSwapReturnsToken() {
@@ -188,8 +192,8 @@ async function testSwapReturnsToken() {
 }
 
 async function testRemoveLiquidityReturnsReserves() {
-        const shares = await waitForBalance(sdk, lp.address, lpTick, LIQ);
-        expect(shares, 'provider has LP shares to redeem').to.equal(LIQ);
+        const shares = await waitForBalance(sdk, lp.address, lpTick, near(LP_SHARES));
+        expect(shares, 'provider has LP shares to redeem').to.be.closeTo(LP_SHARES, 1e-6);
 
         const built = await sdk.batch()
             .deposit({ contractActionIndex: contractIndex, tick: lpTick, quantity: shares })
@@ -203,10 +207,11 @@ async function testRemoveLiquidityReturnsReserves() {
         expect(res.indexed.status, 'removeLiquidity indexed').to.equal('valid');
 
         await mine(1);
-        expect(Number(await readState(sdk, contractIndex, 'totalShares')), 'all shares burned').to.equal(0);
+        expect(Number(await readState(sdk, contractIndex, 'totalShares')), 'all minted shares burned, locked minimum remains').to.be.closeTo(MIN_LIQ, 1e-9);
         expect(await waitForBalance(sdk, lp.address, lpTick, 0), 'LP shares burned').to.equal(0);
-        // Provider got the full pool back: reserveA went in at LIQ + the swap's SWAP_IN.
-        expect(await waitForBalance(sdk, lp.address, tokenA, LIQ + SWAP_IN), 'provider redeemed tokenA').to.equal(LIQ + SWAP_IN);
+        // Provider gets the pool back minus the share locked forever: reserveA = LIQ + SWAP_IN, payout = reserveA * LP_SHARES / LIQ.
+        const wantA = (LIQ + SWAP_IN) * LP_SHARES / LIQ;
+        expect(await waitForBalance(sdk, lp.address, tokenA, near(wantA)), 'provider redeemed tokenA less locked minimum').to.be.closeTo(wantA, 1e-6);
 }
 
 describe('[sdk] template:amm (LP-as-real-tick round trip)', function () {
