@@ -47,6 +47,116 @@ build_hub=${repo_root}/../xchain-hub
 mixed_root=${stack_dir}/bf6-mixed/${stack}
 bf6_leg=test/attestMirror/barrier_family/bf6_producer_follower_parity.test.js
 
+setup_hub_failover() {
+    compose_source=${repo_root}/../xchain-node/.github/hub-failover/compose.yml
+    if [ ! -r "$compose_source" ]; then
+        printf 'hub-failover compose file is not readable: %s\n' "$compose_source" >&2
+        exit 1
+    fi
+
+    mkdir -p "$stack_dir"
+    cp "$compose_source" "${stack_dir}/compose.yml"
+    umask 077
+    rpc_secret=$(openssl rand -hex 16)
+    db_secret=$(openssl rand -hex 16)
+    printf '%s\n' \
+        "RPC_USER=${project}" \
+        "RPC_PASSWORD=${rpc_secret}" \
+        "DB_PASSWORD=${db_secret}" \
+        "DB_HOST_PORT=${base}" \
+        "NODE_HOST_PORT=$((base + 1))" \
+        "BTC_NODE_HOST_PORT=$((base + 1))" \
+        "TRACKER_HOST_PORT=$((base + 2))" \
+        "BTC_TRACKER_HOST_PORT=$((base + 2))" \
+        "DECODER_HOST_PORT=$((base + 3))" \
+        "BTC_DECODER_HOST_PORT=$((base + 3))" \
+        "ENCODER_HOST_PORT=$((base + 4))" \
+        "BTC_ENCODER_HOST_PORT=$((base + 4))" \
+        "INDEXER_HOST_PORT=$((base + 5))" \
+        "BTC_INDEXER_HOST_PORT=$((base + 5))" \
+        "MINER_HOST_PORT=$((base + 6))" \
+        "BTC_MINER_HOST_PORT=$((base + 6))" \
+        "EXPLORER_HTTP_HOST_PORT=$((base + 7))" \
+        "BTC_CONTROL_INDEXER_HOST_PORT=$((base + 7))" \
+        "EXPLORER_HTTPS_HOST_PORT=$((base + 8))" \
+        "HUB_HOST_PORT=$((base + 9))" \
+        "HUB_A_HOST_PORT=$((base + 9))" \
+        "HUB_A_P2P_HOST_PORT=0" \
+        "HUB_B_HOST_PORT=0" \
+        "HUB_B_P2P_HOST_PORT=0" \
+        "LTC_NODE_HOST_PORT=$((base + 10))" \
+        "LTC_TRACKER_HOST_PORT=$((base + 11))" \
+        "LTC_DECODER_HOST_PORT=$((base + 12))" \
+        "LTC_ENCODER_HOST_PORT=$((base + 13))" \
+        "LTC_INDEXER_HOST_PORT=$((base + 14))" \
+        "LTC_MINER_HOST_PORT=$((base + 15))" \
+        "DOGE_NODE_HOST_PORT=$((base + 16))" \
+        "DOGE_TRACKER_HOST_PORT=$((base + 17))" \
+        "DOGE_DECODER_HOST_PORT=$((base + 18))" \
+        "DOGE_ENCODER_HOST_PORT=$((base + 19))" \
+        "DOGE_INDEXER_HOST_PORT=$((base + 20))" \
+        "DOGE_MINER_HOST_PORT=$((base + 21))" > "${stack_dir}/.env"
+    chmod 600 "${stack_dir}/.env"
+
+    set -- --env-file "${stack_dir}/.env" -p "$project" -f "${stack_dir}/compose.yml"
+    identities_file=${RAIL_VALIDATOR_IDENTITIES_FILE:-}
+    if [ -n "$identities_file" ]; then
+        override=${stack_dir}/compose.identities.yml
+        "$node_bin" - "$identities_file" "$override" <<'NODE'
+'use strict'
+const fs = require('node:fs')
+const [input, output] = process.argv.slice(2)
+let document
+try {
+    document = JSON.parse(fs.readFileSync(input, 'utf8'))
+} catch (error) {
+    throw new Error('cannot read validator identities file: ' + error.message)
+}
+const validators = document && document.validators
+if (!Array.isArray(validators) || validators.length < 2) {
+    throw new Error('validator identities file must contain at least two validators')
+}
+const pair = validators.slice(0, 2).map((validator, index) => {
+    const privateKey = validator && (validator.privateKey || validator.privkeyHex)
+    const publicKey = validator && (validator.publicKey || validator.pubkeyHex)
+    if (!/^[0-9a-fA-F]{64}$/.test(privateKey || '')) {
+        throw new Error('validator ' + (index + 1) + ' private key must be 64 hex characters')
+    }
+    if (!/^[0-9a-fA-F]{64}$/.test(publicKey || '')) {
+        throw new Error('validator ' + (index + 1) + ' public key must be 64 hex characters')
+    }
+    return { privateKey: privateKey.toLowerCase(), publicKey: publicKey.toLowerCase() }
+})
+const registrations = pair.map((validator, index) => JSON.stringify({
+    jsonrpc: '2.0', id: index + 1, method: 'registervalidator',
+    params: { signing_pubkey: validator.publicKey, addr: 'ws://hub-' + (index ? 'b' : 'a') + ':10001' },
+}))
+const register = 'wget -qO- --header="x-api-key: $${HUB_API_KEY}" --header="Content-Type: application/json" --post-data="$${registration}" "http://$${hub}:10000/" | grep -q \'"status":"success"\''
+const yaml = `services:
+  hub-a:
+    environment:
+      SIGNING_PRIVKEY_HEX: ${JSON.stringify(pair[0].privateKey)}
+  hub-b:
+    environment:
+      SIGNING_PRIVKEY_HEX: ${JSON.stringify(pair[1].privateKey)}
+  hub-federation-init:
+    command:
+      - |
+        for hub in hub-a hub-b; do
+          for registration in \\
+            '${registrations[0]}' \\
+            '${registrations[1]}'; do
+            ${register}
+          done
+        done
+`
+fs.writeFileSync(output, yaml, { mode: 0o600 })
+NODE
+        set -- "$@" -f "$override"
+    fi
+    docker compose "$@" up -d --wait
+}
+
 case "$phase" in
     up)
         # Clear the slot before filling it. setup-stack.sh mints a fresh random root
@@ -87,7 +197,11 @@ case "$phase" in
             printf 'stack slot %s still holds volumes after cleanup; refusing to boot over them\n' "$project" >&2
             exit 1
         fi
-        "${ATTEST_MIRROR_STACK_ROOT}/setup-stack.sh" "$number" "$base"
+        case "${RAIL_STACK_KIND:-}" in
+            '') "${ATTEST_MIRROR_STACK_ROOT}/setup-stack.sh" "$number" "$base" ;;
+            hub-failover) setup_hub_failover ;;
+            *) printf 'unknown RAIL_STACK_KIND: %s\n' "$RAIL_STACK_KIND" >&2; exit 2 ;;
+        esac
         if [ "$leg" = "$bf6_leg" ]; then
             "$node_bin" "${repo_root}/bin/prepare-bf6-mixed-hub.js" create \
                 --workspace "$stack_dir" --stack "$stack" --build-hub "$build_hub"
