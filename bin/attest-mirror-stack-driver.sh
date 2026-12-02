@@ -77,7 +77,7 @@ setup_hub_failover() {
         "MINER_HOST_PORT=$((base + 6))" \
         "BTC_MINER_HOST_PORT=$((base + 6))" \
         "EXPLORER_HTTP_HOST_PORT=$((base + 7))" \
-        "BTC_CONTROL_INDEXER_HOST_PORT=$((base + 7))" \
+        "BTC_CONTROL_INDEXER_HOST_PORT=$((base + 22))" \
         "EXPLORER_HTTPS_HOST_PORT=$((base + 8))" \
         "HUB_HOST_PORT=$((base + 9))" \
         "HUB_A_HOST_PORT=$((base + 9))" \
