@@ -77,6 +77,8 @@ setup_hub_failover() {
         "MINER_HOST_PORT=$((base + 6))" \
         "BTC_MINER_HOST_PORT=$((base + 6))" \
         "EXPLORER_HTTP_HOST_PORT=$((base + 7))" \
+        "LTC_EXPLORER_HTTP_HOST_PORT=$((base + 14))" \
+        "DOGE_EXPLORER_HTTP_HOST_PORT=$((base + 20))" \
         "BTC_CONTROL_INDEXER_HOST_PORT=$((base + 22))" \
         "EXPLORER_HTTPS_HOST_PORT=$((base + 8))" \
         "HUB_HOST_PORT=$((base + 9))" \
@@ -88,17 +90,26 @@ setup_hub_failover() {
         "LTC_TRACKER_HOST_PORT=$((base + 11))" \
         "LTC_DECODER_HOST_PORT=$((base + 12))" \
         "LTC_ENCODER_HOST_PORT=$((base + 13))" \
-        "LTC_INDEXER_HOST_PORT=$((base + 14))" \
+        "LTC_INDEXER_HOST_PORT=$((base + 23))" \
         "LTC_MINER_HOST_PORT=$((base + 15))" \
         "DOGE_NODE_HOST_PORT=$((base + 16))" \
         "DOGE_TRACKER_HOST_PORT=$((base + 17))" \
         "DOGE_DECODER_HOST_PORT=$((base + 18))" \
         "DOGE_ENCODER_HOST_PORT=$((base + 19))" \
-        "DOGE_INDEXER_HOST_PORT=$((base + 20))" \
+        "DOGE_INDEXER_HOST_PORT=$((base + 24))" \
         "DOGE_MINER_HOST_PORT=$((base + 21))" > "${stack_dir}/.env"
     chmod 600 "${stack_dir}/.env"
 
-    set -- --env-file "${stack_dir}/.env" -p "$project" -f "${stack_dir}/compose.yml"
+    explorer_override=${stack_dir}/compose.explorer-ports.yml
+    printf '%s\n' \
+        'services:' \
+        '  explorer:' \
+        '    ports:' \
+        '      - "127.0.0.1:${LTC_EXPLORER_HTTP_HOST_PORT}:8080"' \
+        '      - "127.0.0.1:${DOGE_EXPLORER_HTTP_HOST_PORT}:8080"' > "$explorer_override"
+
+    set -- --env-file "${stack_dir}/.env" -p "$project" -f "${stack_dir}/compose.yml" \
+        -f "$explorer_override"
     identities_file=${RAIL_VALIDATOR_IDENTITIES_FILE:-}
     if [ -n "$identities_file" ]; then
         override=${stack_dir}/compose.identities.yml
