@@ -79,11 +79,13 @@ const fs    = require('fs')
 const path  = require('path')
 const os    = require('os')
 const { spawnSync } = require('child_process')
+const { mochaFiles, writeRailRunRecord } = require('./rail_leg/rail_run_record')
 
 const REPO_ROOT   = path.resolve(__dirname, '..')
 const LIVE_DIR    = path.join(REPO_ROOT, 'test', 'integration')
 const ROSTER_FILE = path.join(LIVE_DIR, 'live-tier.json')
 const SUITE_RE    = /\.integration\.test\.js$/
+const LIVE_TIER_SIBLINGS = ['xchain-hub', 'xchain-indexer']
 
 // Files present on disk, sorted, relative to the repo root so they read the
 // same way in the roster, in the failure text and on a mocha command line.
@@ -507,6 +509,30 @@ function runMocha(files, roster, options = {}) {
     return { out, status: res.status, error: res.error }
 }
 
+function liveRecordFiles(report, expected) {
+    return mochaFiles(report || {}, {
+        repoRoot: REPO_ROOT,
+        expectedFiles: expected,
+        mapFile: parentOf,
+    })
+}
+
+function recordLiveRun(startedAt, report, expected) {
+    writeRailRunRecord({
+        repoRoot: REPO_ROOT,
+        runner: 'bin/run-live-tier.js',
+        venue: process.env.NETWORK || 'unit',
+        coin: process.env.COIN || null,
+        startedAt,
+        finishedAt: new Date(),
+        siblingRoot: path.dirname(REPO_ROOT),
+        siblingRepos: LIVE_TIER_SIBLINGS,
+        armedMapFingerprint: null,
+        files: liveRecordFiles(report, expected),
+        env: process.env,
+    })
+}
+
 function main(argv) {
     const roster = readRoster()
     const files  = discoverSuites()
@@ -551,10 +577,15 @@ function main(argv) {
 
     console.log('live tier: running ' + expected.length + ' suite(s) on ' + os.hostname()
         + (forceDocker ? ' (--force-docker)' : ''))
+    const startedAt = new Date()
+    const finish = (code, report) => {
+        recordLiveRun(startedAt, report, expected)
+        return code
+    }
     const { out, status, error } = runMocha(expected, roster, { forceDocker })
     if (error) {
         console.error('live tier: could not start mocha: ' + error.message)
-        return 1
+        return finish(1, null)
     }
 
     let report
@@ -566,7 +597,7 @@ function main(argv) {
         console.error('live tier: mocha exited ' + status + ' and wrote no readable report ('
             + e.message + ').')
         console.error('live tier: the tier was NOT evaluated; read the output above for the cause.')
-        return 1
+        return finish(1, null)
     }
 
     const settled = retryRedSuites(report, expected, roster, file => runRetry(file, roster, forceDocker))
@@ -593,7 +624,7 @@ function main(argv) {
                 + String((f.err && f.err.message) || '').split('\n')[0])
         console.error('live tier: the commit was NOT evaluated because every failure was a before-all')
         console.error('           database privilege failure.\n')
-        return VENUE_EXIT
+        return finish(VENUE_EXIT, report)
     }
 
     if (outcome.exitCode !== 0) {
@@ -603,11 +634,11 @@ function main(argv) {
             console.error('  ' + (f.file ? path.relative(REPO_ROOT, f.file) : '<unknown file>') + ' :: ' + f.fullTitle
                 + '\n      ' + String((f.err && f.err.message) || '').split('\n')[0])
         console.error('')
-        return 1
+        return finish(1, report)
     }
 
     console.log('\nlive tier: GREEN (' + expected.length + ' suite(s))\n')
-    return 0
+    return finish(0, report)
 }
 
 module.exports = { requiredSpecifiers, requiresChild, formatTally, childTally, childFiles, parentOf, discoverSuites, readRoster, auditRoster, suitesToRun, suitesExcluded, tallyByFile, classify,

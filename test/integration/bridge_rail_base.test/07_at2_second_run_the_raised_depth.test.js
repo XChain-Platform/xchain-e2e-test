@@ -27,10 +27,11 @@ const {
 } = require('./support');
 
 // ── AT2, second run ────────────────────────────────────────────────────────────
-// LAST, and deliberately so. It re-pins the federation's DOGE depth at 60 and then waits
-// out sixty DOGE blocks, and the burn it leaves behind sits in flight for the BTC relay
-// margin afterwards; running it earlier would leave an unapplied out leg inside AT6's and
-// AT7's invariant readings. Its own claim is a MEASUREMENT and depends on nothing later.
+// LAST of the AT legs, and deliberately so. It re-pins the federation's DOGE depth at 60
+// and then waits out sixty DOGE blocks, and the burn it leaves behind sits in flight for
+// the BTC relay margin afterwards; running it earlier would leave an unapplied out leg
+// inside AT6's and AT7's invariant readings. Its own claim is a MEASUREMENT and depends on
+// nothing later; PB1 after it settles the rail and re-pins DOGE depth 1 before its readings.
 bridgeRailSuite('AT2, second run: the raised depth', function () {
 
     it('waits the raised depth when XCHAIN_CONFIRMATIONS_DOGE is 60, and measures it', async function () {

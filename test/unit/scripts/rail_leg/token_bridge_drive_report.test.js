@@ -17,6 +17,11 @@ const path = require('path')
 
 const { triageJournal } = require('../../../../bin/rail_journal_triage')
 const { main, renderDriveReport } = require('../../../../bin/rail_leg/token_bridge_drive_report')
+const { RAIL_DRIVES } = require('../../../helpers/bridge_rail_legs')
+
+// A green journal holds exactly the full-leg minimum the report grades against.
+const TOKEN_FULL = RAIL_DRIVES.token.legs.full.minPassed
+const BASE_FULL = RAIL_DRIVES.base.legs.full.minPassed
 
 function journal (count, state = 'passed') {
     const entries = []
@@ -111,8 +116,8 @@ function registerRenderTests () {
 function registerCliTests () {
     it('writes a passing report and exits 0', function () {
         withTempDir((dir) => {
-            fs.writeFileSync(path.join(dir, 'token.jsonl'), journal(28))
-            fs.writeFileSync(path.join(dir, 'base.jsonl'), journal(16))
+            fs.writeFileSync(path.join(dir, 'token.jsonl'), journal(TOKEN_FULL))
+            fs.writeFileSync(path.join(dir, 'base.jsonl'), journal(BASE_FULL))
 
             assert.strictEqual(main(cliArgs(dir)), 0)
             const report = fs.readFileSync(path.join(dir, 'report.md'), 'utf8')
@@ -123,7 +128,7 @@ function registerCliTests () {
 
     it('writes a failed report and exits 1', function () {
         withTempDir((dir) => {
-            fs.writeFileSync(path.join(dir, 'token.jsonl'), journal(28))
+            fs.writeFileSync(path.join(dir, 'token.jsonl'), journal(TOKEN_FULL))
             fs.writeFileSync(path.join(dir, 'base.jsonl'), journal(1, 'failed'))
 
             assert.strictEqual(main(cliArgs(dir)), 1)
@@ -134,7 +139,7 @@ function registerCliTests () {
 
     it('writes no journal as the first failure and exits 1', function () {
         withTempDir((dir) => {
-            fs.writeFileSync(path.join(dir, 'base.jsonl'), journal(16))
+            fs.writeFileSync(path.join(dir, 'base.jsonl'), journal(BASE_FULL))
 
             assert.strictEqual(main(cliArgs(dir)), 1)
             const report = fs.readFileSync(path.join(dir, 'report.md'), 'utf8')

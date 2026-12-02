@@ -12,12 +12,13 @@
  *
  **********************************************************************
  *
- * THE BRIDGE ACCEPTANCE DRIVE, base legs: AT1, AT2, AT5, AT6, AT7, AT9.
+ * THE BRIDGE ACCEPTANCE DRIVE, base legs: AT1, AT2, AT5, AT6, AT7, AT9, then PB1 (an AT7
+ * airdrop recipient returns XCHAIN to BTC in two partial burns).
  * (AT3 and AT4 are in bridge_rail_reorg.test.js; AT8 is the gate run and is not
  * a drive at all.)
  *
  * ── ONE SUITE IN TWO PLACES ────────────────────────────────────────────────────────
- * This root holds the venue bring-up and the preconditions; AT1 to AT9 live in
+ * This root holds the venue bring-up and the preconditions; AT1 to AT9 and PB1 live in
  * `bridge_rail_base.test/0*.test.js` and share this file's venue through
  * `./bridge_rail_base.test/support`. The parts are ONE mocha run and must sit on the same
  * command line, root first, with the glob quoted so mocha expands it:
