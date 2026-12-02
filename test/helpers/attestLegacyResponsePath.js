@@ -58,7 +58,7 @@
 // Value-identical to ATTEST_RESPONSE_MIRROR_ACTIVATION. null = unratified (mirror
 // OFF, legacy path runs byte for byte); a number = armed at that BTC block index.
 const ATTEST_RESPONSE_MIRROR_ACTIVATION = {
-    mainnet: null,
+    mainnet: 0,
     testnet: 151324,
     regtest: 0
 };
@@ -69,8 +69,8 @@ const ATTEST_RESPONSE_MIRROR_ACTIVATION = {
 // Unknown networks return false, which RUNS the case rather than skipping it: a
 // missing entry is a misconfiguration, and failing loudly on a network nobody
 // declared is better than silently skipping coverage on it.
-function isLegacyResponsePathUnreachable(network) {
-    const threshold = ATTEST_RESPONSE_MIRROR_ACTIVATION[network];
+function isLegacyResponsePathUnreachable(network, activation = ATTEST_RESPONSE_MIRROR_ACTIVATION) {
+    const threshold = activation[network];
     if (threshold === null || threshold === undefined) return false;
     // Armed at or below the first legal block index, so there is no legacy-era
     // request left to construct. Armed ABOVE it still leaves early blocks legacy,
@@ -80,8 +80,8 @@ function isLegacyResponsePathUnreachable(network) {
 
 // Skip the current mocha case when it needs a response row the on-chain path can
 // no longer produce. Call as the FIRST statement of the case, passing `this`.
-function skipIfResponseMirrorEra(ctx, network) {
-    if (!isLegacyResponsePathUnreachable(network)) return false;
+function skipIfResponseMirrorEra(ctx, network, activation = ATTEST_RESPONSE_MIRROR_ACTIVATION) {
+    if (!isLegacyResponsePathUnreachable(network, activation)) return false;
     console.log('ATTEST response mirror is armed from genesis on ' + network +
         ', so an on-chain v1 response is refused and no attestation_responses row ' +
         'can appear; the mirror-era equivalent runs in test/attestMirror/. Skipping.');

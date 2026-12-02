@@ -42,7 +42,7 @@ const COMMITMENT_KEY = 'checkpoint_commitment_activation.CHECKPOINT_COMMITMENT_A
 const SUFFIX_COPIES = {
     hub:      load('xchain-hub/src/anchor/checkpoint_engine/supersede_suffix.js').supersedeSuffix,
     sdk:      load('xchain-sdk/src/protocol/light_client/supersede_suffix.js').supersedeSuffix,
-    sync:     load('xchain-sync/src/client/supersede_suffix.js').supersedeSuffix,
+    sync:     load('xchain-sync/src/protocol/light_client/supersede_suffix.js').supersedeSuffix,
     explorer: load('xchain-explorer/src/explorer/supersede_suffix.js').supersedeSuffix,
     indexer:  load('xchain-indexer/src/consensus/retroactive/checkpoint_supersede.js').supersedeSuffix
 };

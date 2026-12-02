@@ -34,6 +34,8 @@ describe('the legacy on-chain ATTEST response path guard', function () {
         const sibling = path.join(__dirname, '..', '..', '..', '..', 'xchain-indexer',
             'src', 'consensus', 'gate_registry.js')
         if (!fs.existsSync(sibling)) {
+            if (process.env.XCHAIN_REQUIRE_SIBLINGS === '1')
+                throw new Error('xchain-indexer sibling is required for activation-map parity')
             console.log('xchain-indexer not checked out beside this repo; parity unchecked')
             this.skip()
             return
@@ -51,8 +53,8 @@ describe('the legacy on-chain ATTEST response path guard', function () {
     describe('isLegacyResponsePathUnreachable', function () {
 
         it('is false on an unratified network, where the legacy path runs byte for byte', function () {
-            assert.strictEqual(isLegacyResponsePathUnreachable('mainnet'), false)
-            assert.strictEqual(isLegacyResponsePathUnreachable('testnet'), false)
+            const activation = { unratified: null }
+            assert.strictEqual(isLegacyResponsePathUnreachable('unratified', activation), false)
         })
 
         it('is true on regtest, armed at 0, where no request can be legacy-era', function () {
@@ -69,13 +71,8 @@ describe('the legacy on-chain ATTEST response path guard', function () {
         it('leaves early blocks runnable when a network arms ABOVE genesis', function () {
             // A future testnet arming at a real height still has legacy-era requests
             // below it, and those cases must keep running rather than skip wholesale.
-            const saved = ATTEST_RESPONSE_MIRROR_ACTIVATION.testnet
-            try {
-                ATTEST_RESPONSE_MIRROR_ACTIVATION.testnet = 150780
-                assert.strictEqual(isLegacyResponsePathUnreachable('testnet'), false)
-            } finally {
-                ATTEST_RESPONSE_MIRROR_ACTIVATION.testnet = saved
-            }
+            const activation = { future: 150780 }
+            assert.strictEqual(isLegacyResponsePathUnreachable('future', activation), false)
         })
     })
 })
@@ -93,7 +90,8 @@ describe('the legacy on-chain ATTEST response path guard', function () {
         it('does not touch the case on a legacy-era network', function () {
             let skipped = false
             const ctx = { skip: () => { skipped = true } }
-            assert.strictEqual(skipIfResponseMirrorEra(ctx, 'mainnet'), false)
+            const activation = { unratified: null }
+            assert.strictEqual(skipIfResponseMirrorEra(ctx, 'unratified', activation), false)
             assert.strictEqual(skipped, false)
         })
     })

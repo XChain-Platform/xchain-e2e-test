@@ -1,0 +1,3 @@
+{
+  "seed-escrow-state helpers escrowLeafGate leaves mainnet shadow-only, so a shadow still never reads as an arming": "seed-escrow-state helpers escrowLeafGate reports every mainnet chain as armed at the height the indexer actually carries"
+}
