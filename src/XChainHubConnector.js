@@ -112,8 +112,9 @@ class XChainHubConnector {
                     degraded = err.response.data.result;
                 } else {
                     if(err.response) this.lastHttpRefusal = true;
-                    this.lastFailures.push(url + ' → ' + (err.code || err.message));
-                    logger.warn('Hub endpoint ' + url + ' failed: ', err);
+                    const detail = err.code || err.message || 'request failed';
+                    this.lastFailures.push(url + ' → ' + detail);
+                    logger.warn('Hub endpoint ' + url + ' failed: ' + detail);
                 }
             }
         }

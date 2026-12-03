@@ -32,6 +32,15 @@ function rpcErrorCode(e) {
     return (body && body.error && typeof body.error === 'object') ? body.error.code : undefined
 }
 
+function transportDetail(e) {
+    const parts = [e && e.message ? e.message : 'request failed']
+    if (e && e.code && !parts[0].includes(e.code)) parts.push(e.code)
+    if (e && e.response && e.response.status) parts.push('HTTP ' + e.response.status)
+    const rpcCode = rpcErrorCode(e)
+    if (rpcCode !== undefined) parts.push('RPC ' + rpcCode)
+    return parts.join('; ')
+}
+
 class BlockchainConnector {
     constructor(url, port, rpcUser, rpcPassword) {
         this.url = "http://"+url+":"+port
@@ -123,7 +132,7 @@ class BlockchainConnector {
                 throw new Error('Error getting transaction hex');
             }
         } catch (error) {
-            logger.error('Error:', error);
+            logger.error('getrawtransaction failed: ' + transportDetail(error));
             throw error;
         }
     }
@@ -225,7 +234,7 @@ class BlockchainConnector {
                 return 0.00001000
             }
         } catch (error) {
-            logger.error('Error:', error);
+            logger.error('estimatesmartfee failed: ' + transportDetail(error));
             throw error;
         }
     }

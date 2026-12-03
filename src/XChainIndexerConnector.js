@@ -130,7 +130,7 @@ class XChainIndexerConnector {
             // assertion that fired instead never named authentication.
             const refusal = serviceRefusal(err)
             if(refusal) throw new Error('Indexer refused ' + method + ': ' + refusal)
-            logger.info(err)
+            logger.info('Indexer ' + this.url + ' ' + method + ' failed: ' + (err.code || err.message))
             return null
         }
         if (response.data && response.data.error) {
