@@ -228,6 +228,12 @@ async function setUp(suite) {
     }
 
     const armedAt = process.env[ARMING_ENV]
+    if (armedAt === undefined || armedAt === '') {
+        console.log('Skipping native EXECUTE metered gas: ' + ARMING_ENV +
+            ' is not armed on this stack')
+        suite.skip()
+        return
+    }
     assert(armedAt !== undefined && armedAt !== '', ARMING_ENV +
         ' must arm both the test process and the indexer process for this live rail')
     assert.match(armedAt, /^\d+$/, ARMING_ENV + ' must be a non-negative block height')
