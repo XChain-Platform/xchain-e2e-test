@@ -174,7 +174,7 @@ async function setupCapabilitySlash(testContext) {
     await gasHelper.ensureGasBalance(submitter, '200')
     offender = newOffender()
 
-    const st = await stakeHelper.sendStakeV1(staker, BOND, offender.pubkey)
+    const st = await stakeHelper.sendStakeV1(staker, BOND, offender.pubkey, offender.privateKey)
     assert.strictEqual(st.stake.status, 'valid', 'the bond must be staked before it can be slashed')
 
     // Membership resolves at the proof's own snapshot_block BURIED by

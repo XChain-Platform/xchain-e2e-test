@@ -9,9 +9,9 @@
 // contact legal@dankest.llc.
 
 const assert = require('assert')
-const crypto = require('crypto')
 const cryptoHelper = require('../helpers/core/cryptoHelper')
 const stakeHelper = require('../helpers/stakeHelper')
+const keyProof = require('../helpers/keyProof')
 const stakeTeardown = require('../helpers/stakeTeardown')
 const vmHelper = require('../helpers/vmHelper')
 const gasHelper = require('../helpers/gasHelper')
@@ -26,12 +26,6 @@ const gasHelper = require('../helpers/gasHelper')
  * Verified against the indexer DB: contract_stakes (remaining), slash_events, and the
  * burn-address balance. (contract_executions has no return_value, so we assert via DB state.)
  */
-// Ed25519 pubkey as a 64-hex string (same pattern as contractStaking.test.js / staking.test.js).
-function newSigningPubkey(){
-    const { publicKey } = crypto.generateKeyPairSync('ed25519')
-    return publicKey.export({ format: 'der', type: 'spki' }).subarray(12).toString('hex')
-}
-
     // Stakeable contract exposing a single slash primitive: slash(pubkey, amount) of XCHAIN.
     const SLASHER = `
         module.exports = {
@@ -46,6 +40,7 @@ function newSigningPubkey(){
     let contractIndex = null
     let staker = null
     let pubkey = null
+    let signingPrivateKey = null
 
     async function q(sql, params) {
         const conn = await indexerDatabase.getConnection()
@@ -160,9 +155,12 @@ async function setupContractSlash() {
 
         staker = await cryptoHelper.getNewFundedAddress('slash-staker', COIN, NETWORK, null, 'legacy', 0, 1)
         await gasHelper.ensureGasBalance(staker, '600') // 200 to stake + gas headroom
-        pubkey = newSigningPubkey()
+        const signingKey = keyProof.generateSigningKey()
+        pubkey = signingKey.signingPubkey
+        signingPrivateKey = signingKey.privateKey
 
-        const st = await stakeHelper.sendStakeV3(staker, '200.00000000', pubkey, contractIndex, 'XCHAIN')
+        const st = await stakeHelper.sendStakeV3(staker, '200.00000000', pubkey, contractIndex,
+            'XCHAIN', signingPrivateKey)
         assert(st.stake && st.stake.status === 'valid', 'STAKE v3 of 200 XCHAIN must be valid')
 }
 

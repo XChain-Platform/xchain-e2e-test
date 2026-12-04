@@ -24,16 +24,11 @@
  ********************************************************************/
 
 const assert        = require('assert')
-const crypto        = require('crypto')
 const cryptoHelper  = require('../helpers/core/cryptoHelper')
 const stakeHelper   = require('../helpers/stakeHelper')
+const keyProof      = require('../helpers/keyProof')
 const vmHelper      = require('../helpers/vmHelper')
 const gasHelper     = require('../helpers/gasHelper')
-
-function newSigningPubkey(){
-    const { publicKey } = crypto.generateKeyPairSync('ed25519')
-    return publicKey.export({ format: 'der', type: 'spki' }).subarray(12).toString('hex')
-}
 
 // Same contract shape as contractStaking.test.js: exposes a doSlash() method so the
 // test can drive xchain.contract.slash through a real EXECUTE.
@@ -134,9 +129,11 @@ describe('Contract Staking Lifecycle: UNSTAKE cooldown sweep + live SLASH', func
     it('UNSTAKE v1 → cooldown → sweep returns the staked tokens to the staker', async function () {
         const staker = await cryptoHelper.getNewFundedAddress('cstake-unstaker', COIN, NETWORK, null, 'legacy', 0, 1)
         await gasHelper.ensureGasBalance(staker, '2000')
-        const pubkey = newSigningPubkey()
+        const signingKey = keyProof.generateSigningKey()
+        const pubkey = signingKey.signingPubkey
 
-        const s = await stakeHelper.sendStakeV3(staker, '500.00000000', pubkey, contractIndex, 'XCHAIN')
+        const s = await stakeHelper.sendStakeV3(staker, '500.00000000', pubkey, contractIndex,
+            'XCHAIN', signingKey.privateKey)
         assert.strictEqual(s.stake.status, 'valid', 'STAKE v3 valid')
         let rows = await stakeRows(contractIndex, 'XCHAIN', staker.address)
         const activation = Number(rows[0].activation_block)
@@ -178,9 +175,11 @@ describe('Contract Staking Lifecycle: UNSTAKE cooldown sweep + live SLASH', func
         await gasHelper.ensureGasBalance(staker, '2000')
         const caller = await cryptoHelper.getNewFundedAddress('cstake-slasher', COIN, NETWORK, null, 'legacy', 0, 1)
         await gasHelper.ensureGasBalance(caller, '500')
-        const pubkey = newSigningPubkey()
+        const signingKey = keyProof.generateSigningKey()
+        const pubkey = signingKey.signingPubkey
 
-        const s = await stakeHelper.sendStakeV3(staker, '300.00000000', pubkey, contractIndex, 'XCHAIN')
+        const s = await stakeHelper.sendStakeV3(staker, '300.00000000', pubkey, contractIndex,
+            'XCHAIN', signingKey.privateKey)
         assert.strictEqual(s.stake.status, 'valid', 'STAKE v3 valid')
         let rows = await stakeRows(contractIndex, 'XCHAIN', staker.address)
         await waitActivation(Number(rows[0].activation_block))

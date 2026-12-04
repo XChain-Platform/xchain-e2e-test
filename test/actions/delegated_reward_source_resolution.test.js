@@ -36,11 +36,11 @@
 // writer leg (_resolveActiveStakeSourceId) uses these identical predicates,
 // locked by xchain-indexer/test/unit/anchor/reward_source_resolution.test.js.
 const assert = require('assert')
-const crypto = require('crypto')
 const path = require('path')
 const fs = require('fs')
 const cryptoHelper = require('../helpers/core/cryptoHelper')
 const stakeHelper = require('../helpers/stakeHelper')
+const keyProof = require('../helpers/keyProof')
 const gasHelper = require('../helpers/gasHelper')
 // Load the MASTER (fixed) xchain-indexer stake-source resolver. Prefer a
 // co-located copy (used inside the e2e image, where the monorepo layout is not
@@ -86,6 +86,8 @@ const STAKE_AMOUNT = '1000.00000000'
 let addrA = null        // stakes pubkeyA, delegates pubkeyB
 let pubkeyA = null      // original stake signing key
 let pubkeyB = null      // delegated signing key (the d0abcfd-relevant path)
+let privateKeyA = null
+let privateKeyB = null
 let blockB = null       // block at which we resolve (latest indexed)
 let createdSlashTable = false  // true if this drill created capability_slash_events (older DB)
 // Minimal db adapter satisfying stake_source.js's contract, backed by the
@@ -157,10 +159,6 @@ const idxDb = {
     },
 }
 const indexerLike = { indexerDb: idxDb }
-function newPubkey() {
-    const { publicKey } = crypto.generateKeyPairSync('ed25519')
-    return publicKey.export({ format: 'der', type: 'spki' }).subarray(12).toString('hex')
-}
 async function syncPast(blockIndex) {
     await regtestMinerConnector.generateBlocks(7)
     const ok = await indexerConnector.waitForIndexedBlock(Number(blockIndex), 90000)
@@ -201,12 +199,12 @@ async function ensureSlashTable() {
 }
 function registerEffectiveSetTest() {
     it('STAKE v1 (pubkeyA) then DELEGATE v0 (pubkeyB): both land in the effective set', async function () {
-        const staked = await stakeHelper.sendStakeV1(addrA, STAKE_AMOUNT, pubkeyA)
+        const staked = await stakeHelper.sendStakeV1(addrA, STAKE_AMOUNT, pubkeyA, privateKeyA)
         assert(staked.stake && staked.stake.status === 'valid', 'stake should be valid')
         await syncPast(staked.stake.activation_block)
         const set1 = await effectivePubkeys()
         assert(set1.includes(pubkeyA), 'pubkeyA should be effective after stake activation')
-        const delegated = await stakeHelper.sendDelegateV0(addrA, pubkeyB)
+        const delegated = await stakeHelper.sendDelegateV0(addrA, pubkeyB, privateKeyB)
         assert(delegated.delegation && delegated.delegation.status === 'valid', 'delegation should be valid')
         await syncPast(delegated.delegation.activation_block)
         const set2 = await effectivePubkeys()
@@ -318,8 +316,12 @@ describe('Delegated reward SOURCE RESOLUTION on real on-chain data (d0abcfd / 82
         createdSlashTable = await ensureSlashTable()
         addrA = await cryptoHelper.getNewFundedAddress('delreward-staker', COIN, NETWORK, null, 'legacy', 0, 1)
         await gasHelper.ensureGasBalance(addrA, '2000')
-        pubkeyA = newPubkey()
-        pubkeyB = newPubkey()
+        const keyA = keyProof.generateSigningKey()
+        const keyB = keyProof.generateSigningKey()
+        pubkeyA = keyA.signingPubkey
+        pubkeyB = keyB.signingPubkey
+        privateKeyA = keyA.privateKey
+        privateKeyB = keyB.privateKey
     })
     after(async function () {
         if (createdSlashTable) {

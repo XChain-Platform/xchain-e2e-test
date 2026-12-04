@@ -69,11 +69,12 @@ describe('COLLECT v0 (claim accrued validator rewards)', function () {
             )
             await gasHelper.ensureGasBalance(addr, '2000')
 
-            const { publicKey } = crypto.generateKeyPairSync('ed25519')
+            const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519')
             const signingPubkey = publicKey.export({ format: 'der', type: 'spki' })
                 .subarray(12).toString('hex')
 
-            const stakeResult = await stakeHelper.sendStakeV1(addr, '1000.00000000', signingPubkey)
+            const stakeResult = await stakeHelper.sendStakeV1(addr, '1000.00000000', signingPubkey,
+                privateKey)
             assert(stakeResult.stake, 'stake record should exist before COLLECT')
             assert.strictEqual(stakeResult.stake.status, 'valid', 'stake should be valid')
 

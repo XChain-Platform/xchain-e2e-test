@@ -99,7 +99,8 @@ async function setUpLlmHub(context) {
     await internalSettleStack()
     await gasHelper.ensureGasBalance(staker, '35000')
     await internalSettleStack()
-    const stakeResult = await stakeHelper.sendStakeV1(staker, '30000.00000000', pubkey)
+    const stakeResult = await stakeHelper.sendStakeV1(staker, '30000.00000000', pubkey,
+        mvh.identities[0].privkeyHex)
     assert.strictEqual(stakeResult.stake.status, 'valid', 'stake should be valid')
 
     // Activation window AND snapshot burial: the responsible set resolves at the

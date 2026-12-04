@@ -85,7 +85,8 @@ async function reenterWithFreshStake(st, swept){
     await gasHelper.ensureGasBalance(stakerAddr, '30000')
     await utxoTrackerConnector.quiesce({ timeoutMs: 60000, pollMs: 250, regtestMiner: regtestMinerConnector })
 
-    const res = await stakeHelper.sendStakeV1(stakerAddr, swept.toFixed(8), reentryPubkey)
+    const res = await stakeHelper.sendStakeV1(stakerAddr, swept.toFixed(8), reentryPubkey,
+        rc.reentrySeed())
     assert.strictEqual(res.stake.status, 'valid',
         'AT4: a fresh STAKE v1 must re-enter after the cooldown; got ' + res.stake.status)
 

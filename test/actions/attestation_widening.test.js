@@ -131,7 +131,7 @@ async function stakeOwnedValidator() {
     // 15000 clears both the attestation capability floor (1000) and the
     // http_get provider floor (10000) the weighted path enforces.
     await gasHelper.ensureGasBalance(stakeSource, '20000')
-    await stakeHelper.sendStakeV1(stakeSource, '15000.00000000', v.pubkey)
+    await stakeHelper.sendStakeV1(stakeSource, '15000.00000000', v.pubkey, v.privateKey)
     v.source = stakeSource.address
     owned.push(v)
     attestationHelper.registerStakedValidator(v)

@@ -64,14 +64,16 @@ async function mineToPastDeadline(request){
         if (need > 0) await regtestMinerConnector.generateBlocks(need)
     }
 
-async function stakeOutageValidators(pubkeys) {
-    for (let index = 0; index < pubkeys.length; index++) {
+async function stakeOutageValidators(identities) {
+    for (let index = 0; index < identities.length; index++) {
         const address = await cryptoHelper.getNewFundedAddress(
             'outage-staker-' + index, COIN, NETWORK, null, 'legacy', 0, 0.02)
         await internalSettleStack()
         await gasHelper.ensureGasBalance(address, '35000')
         await internalSettleStack()
-        const result = await stakeHelper.sendStakeV1(address, '30000.00000000', pubkeys[index])
+        const identity = identities[index]
+        const result = await stakeHelper.sendStakeV1(address, '30000.00000000',
+            identity.pubkeyHex, identity.privkeyHex)
         assert.strictEqual(result.stake.status, 'valid', 'stake ' + index + ' should be valid')
     }
     await regtestMinerConnector.generateBlocks(stakeHelper.ATTESTATION_STAKE_VISIBLE_BLOCKS)
@@ -103,7 +105,7 @@ async function startOutageFederation(mochaContext) {
             }
         })
         await mvh.start()
-        await stakeOutageValidators(mvh.getPubkeys())
+        await stakeOutageValidators(mvh.identities)
         await deployOutageContract()
 
         const publisherAddr = await cryptoHelper.getNewFundedAddress(

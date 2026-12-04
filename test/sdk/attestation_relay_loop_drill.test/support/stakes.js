@@ -17,6 +17,7 @@
 const assert = require('assert');
 const transactionHelper = require('../../../helpers/core/transactionHelper');
 const stakeTeardown     = require('../../../helpers/stakeTeardown');
+const keyProof          = require('../../../helpers/keyProof');
 const chainRail         = require('../../../helpers/chainRail');
 const { railQuery, resilientSend, pumpUntil, capabilityWeights, waitForIndexedHeight } = require('./rail');
 
@@ -30,7 +31,7 @@ const { railQuery, resilientSend, pumpUntil, capabilityWeights, waitForIndexedHe
 // harness just gave up on it, and every later step then runs against a snapshot
 // block that was never computed. Keying on the pubkey and polling until the row
 // appears removes both.
-async function stakeKeyFrom(rail, addressInfo, amount, pubkey, label) {
+async function stakeKeyFrom(rail, addressInfo, amount, pubkey, privateKey, label) {
     // Booked from the broadcast callback, ahead of the helper's own confirmation waits, so a
     // wait that gives up cannot leave a confirmable stake out of the release ledger. Only
     // stakes on the BOOTSTRAPPED rail are booked: the root afterAll sweeps through the
@@ -41,8 +42,13 @@ async function stakeKeyFrom(rail, addressInfo, amount, pubkey, label) {
         if (!booking && rail && rail.code === global.COIN_CODE)
             booking = stakeTeardown.bookBroadcastStake({ addressInfo: addressInfo, signingPubkey: pubkey, amount: amount });
     };
+    const wire = keyProof.buildKeyClaimWire({
+        action: keyProof.STAKE, version: 1, network: global.NETWORK, coin: rail.code,
+        source: addressInfo.address, signingPubkey: pubkey, signingPrivateKey: privateKey,
+        wireFields: [amount, pubkey],
+    });
     await resilientSend(label, rail, () => transactionHelper.createAndSendTransaction(
-        addressInfo, 'STAKE|1|' + amount + '|' + pubkey, null, [], null, null, false, { onBroadcast: book }));
+        addressInfo, wire, null, [], null, null, false, { onBroadcast: book }));
     book();
     const row = await pumpUntil(label + ' row', rail, async () => {
         const rows = await railQuery(rail,

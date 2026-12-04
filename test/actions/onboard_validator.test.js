@@ -30,6 +30,7 @@ const gasHelper = require('../helpers/gasHelper')
 
 // Hub Ed25519 signing pubkey (32-byte / 64-hex), from `xchain-node validator status`.
 const VALIDATOR_PUBKEY = (process.env.VALIDATOR_PUBKEY || '').trim().toLowerCase()
+const VALIDATOR_SIGNING_SEED = (process.env.VALIDATOR_SIGNING_SEED || '').trim().toLowerCase()
 
 // 2500 XCHAIN clears every default capability threshold (price/cross_chain/
 // attestation = 1000, oracle_publish = 500) and also full_node (2000).
@@ -65,10 +66,8 @@ async function setupValidator(ctx) {
         ctx.skip()
         return
     }
-    if (!VALIDATOR_PUBKEY) {
-        console.log('VALIDATOR_PUBKEY not set - skipping validator onboarding. Get it with ' +
-            '`xchain-node validator status`, then add VALIDATOR_PUBKEY=<hex> to the ' +
-            'bitcoin-regtest config file so it reaches the e2e container.')
+    if (!VALIDATOR_PUBKEY || !VALIDATOR_SIGNING_SEED) {
+        console.log('VALIDATOR_PUBKEY or VALIDATOR_SIGNING_SEED not set - skipping validator onboarding.')
         ctx.skip()
         return
     }
@@ -88,7 +87,8 @@ describe('Validator onboarding - STAKE the hub signing pubkey into the active ca
     })
 
     it('stakes the hub pubkey and the indexer records it as a valid stake', async function () {
-        const res = await stakeHelper.sendStakeV1(stakerAddr, STAKE_AMOUNT, VALIDATOR_PUBKEY)
+        const res = await stakeHelper.sendStakeV1(stakerAddr, STAKE_AMOUNT, VALIDATOR_PUBKEY,
+            VALIDATOR_SIGNING_SEED)
         assert(res.stake, 'STAKE must be indexed')
         assert.strictEqual(res.stake.status, 'valid', 'STAKE status should be valid')
 

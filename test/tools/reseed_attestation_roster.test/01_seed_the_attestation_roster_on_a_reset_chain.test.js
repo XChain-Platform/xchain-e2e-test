@@ -240,7 +240,8 @@ async function stakeRoster ({ known, split, picked }) {
         // CLEARED BEFORE, NOT WRAPPED AROUND: sendStakeV1 broadcasts and
         // then waits, so a retry would double-stake this identity.
         await fixture.clearWedgeBefore('stake ' + i + ' for reseed')
-        const result = await stakeHelper.sendStakeV1(addr, RESEED_STAKE_XCHAIN, pubkeyHex)
+        const result = await stakeHelper.sendStakeV1(addr, RESEED_STAKE_XCHAIN, pubkeyHex,
+            hit.seedHex)
         assert.strictEqual(result.stake.status, 'valid',
             'reseedAttestationRoster: stake ' + i + ' came back ' + result.stake.status +
             ' rather than valid; a venue built on it would have a short responsible set')
