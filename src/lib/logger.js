@@ -15,8 +15,15 @@
 'use strict';
 
 const LEVEL_METHOD = { debug: 'debug', info: 'log', warn: 'warn', error: 'error' };
+const SECRET_KEY = /(pass|secret|token|api[_-]?key|auth|credential|cookie)/i;
 
-function safeLogValue(value) {
+function scrubText(value) {
+    return String(value)
+        .replace(/(https?:\/\/[^:/@\s]+:)[^@/\s]+@/gi, '$1[redacted]@')
+        .replace(/\b(?:bearer|basic)\s+[A-Za-z0-9._~+/-]{8,}={0,2}/gi, '[redacted]');
+}
+
+function axiosSummary(value) {
     let current = value;
     let axiosError = null;
     for (let depth = 0; current && depth < 8; depth++) {
@@ -26,17 +33,33 @@ function safeLogValue(value) {
         }
         current = current.cause;
     }
-    if (!axiosError) return value;
+    if (!axiosError) return null;
 
     const outer = value !== axiosError && value && value.message
-        ? `${value.name || 'Error'}: ${value.message}; caused by `
+        ? `${value.name || 'Error'}: ${scrubText(value.message)}; caused by `
         : '';
-    const parts = [`${axiosError.name || 'AxiosError'}: ${axiosError.message || 'request failed'}`];
+    const parts = [`${axiosError.name || 'AxiosError'}: ${scrubText(axiosError.message || 'request failed')}`];
     if (axiosError.code) parts.push(`code=${axiosError.code}`);
     if (axiosError.response && axiosError.response.status) {
         parts.push(`status=${axiosError.response.status}`);
     }
     return outer + parts.join(' ');
+}
+
+function safeLogValue(value, depth = 0, seen = new Set()) {
+    const summary = axiosSummary(value);
+    if (summary) return summary;
+    if (typeof value === 'string') return scrubText(value);
+    if (!value || typeof value !== 'object' || value instanceof Error) return value;
+    if (depth >= 4 || seen.has(value)) return '[truncated]';
+    seen.add(value);
+    if (Array.isArray(value)) return value.map((item) => safeLogValue(item, depth + 1, seen));
+    const safe = {};
+    for (const [key, item] of Object.entries(value)) {
+        safe[key] = /^(config|request)$/i.test(key) || SECRET_KEY.test(key)
+            ? '[redacted]' : safeLogValue(item, depth + 1, seen);
+    }
+    return safe;
 }
 
 function getLogger(name) {
