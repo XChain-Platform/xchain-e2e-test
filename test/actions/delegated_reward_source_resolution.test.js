@@ -38,6 +38,7 @@
 const assert = require('assert')
 const path = require('path')
 const fs = require('fs')
+const crypto = require('crypto')
 const cryptoHelper = require('../helpers/core/cryptoHelper')
 const stakeHelper = require('../helpers/stakeHelper')
 const keyProof = require('../helpers/keyProof')
