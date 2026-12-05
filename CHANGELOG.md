@@ -7,6 +7,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-05
+
+### Added
+- Armed parity fixtures and vendored pins are aligned with the mainnet gates.
+- The coin registry is re-vendored for the mainnet genesis re-pin.
+
+### Changed
+- Partial-burn bridge rail cases and rail-run verdict records are added.
+- Multichain explorer rehearsal ports are routed.
+- GAS bridge bootstrap is verified on the native metering rail.
+- Live native EXECUTE metered gas coverage is added.
+- Multipart file rails cover streamed 300-part files and P2PKH publishing.
+- Offer list armed cases and the token and base full drive runner are added to the rail.
+- Barrier family tests use fresh indexers and a shared indexer tip wait.
+- Mirror pending, hub failover and venue transfer helpers and many long suites are split into smaller files.
+- The workflow pins the current Node 22 release.
+- Contributions route to develop, and master is guarded against non-release pull requests.
+
+### Fixed
+- Metered EXECUTE quotes go through the exact fee quote route, and the keyless refusal is asserted.
+- The unarmed native metered gas rail is skipped.
+- The staged sibling lock is refreshed before the image install.
+- Hub failover port offsets are guarded.
+- The mirror driver honors the rail stack kind.
+- DOGE outputs above 2^53-1 sat are spent correctly in simple transactions.
+- Funding transactions get 60 seconds to reach the node, and funding retries on transient miner errors.
+- The native fee floor is raised to the DOGE dust threshold.
+- Stake teardown re-reads after settle and fails only on lost keys.
+- Isolated rail runs stay off the shared rail and on their own hub database.
+
+### Security
+- Credentials are redacted from connector error logs.
+- Nested secret fields and URL credentials are redacted in harness logs.
+- Dependencies are updated for published security advisories, including bitcoinjs-lib and tiny-secp256k1.
+- A scheduled dependency audit workflow is added.
+
 ## [0.21.0] - 2026-09-29
 
 ### Added
