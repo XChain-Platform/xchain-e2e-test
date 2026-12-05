@@ -79,16 +79,16 @@ function executeWire() {
 
 async function quoteNativeExecute(wire) {
     const fields = wire.split('|')
-    const quote = await indexerConnector.call('feequote', {
+    const quote = await indexerConnector.callExactFeeQuote({
         action: fields.shift(),
         params: fields,
         source: caller.address
     })
-    assert(quote && !quote.error, 'EXECUTE feequote must succeed: ' + JSON.stringify(quote))
+    assert(quote && !quote.error, 'EXECUTE feequoteexact must succeed: ' + JSON.stringify(quote))
     assert(Number.isSafeInteger(Number(quote.requiredFeeSats)) && Number(quote.requiredFeeSats) > 0,
-        'EXECUTE feequote must return positive integer requiredFeeSats')
+        'EXECUTE feequoteexact must return positive integer requiredFeeSats')
     assert.strictEqual(quote.feeDestination, feeDestination,
-        'EXECUTE feequote must use the configured fee destination')
+        'EXECUTE feequoteexact must use the configured fee destination')
     return quote
 }
 

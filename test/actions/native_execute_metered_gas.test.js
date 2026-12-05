@@ -147,14 +147,29 @@ function executeWire(method, params) {
     return ['EXECUTE', '0', contractIndex, method].concat(params || []).join('|')
 }
 
-async function quoteExecute(wire) {
+function quoteParams(wire) {
     const fields = wire.split('|')
-    const quote = await indexerConnector.call('feequote', {
+    return {
         action: fields.shift(),
         params: fields,
         source: caller.address
-    })
-    assert(!quote.error, 'EXECUTE feequote must not error: ' + JSON.stringify(quote))
+    }
+}
+
+async function assertPublicExecuteRefused(wire) {
+    const quote = await indexerConnector.callPublicResult('feequote', quoteParams(wire))
+    assert.strictEqual(quote.supported, false)
+    assert.strictEqual(quote.denied, true)
+    assert.strictEqual(quote.valid, false)
+    assert.match(String(quote.error || ''), /feequoteexact/,
+        'the public refusal must name the authenticated exact quote')
+    assert.strictEqual(Object.prototype.hasOwnProperty.call(quote, 'requiredFeeSats'), false,
+        'the public refusal must not return a fee amount')
+}
+
+async function quoteExecute(wire) {
+    const quote = await indexerConnector.callExactFeeQuote(quoteParams(wire))
+    assert(!quote.error, 'EXECUTE feequoteexact must not error: ' + JSON.stringify(quote))
     assert.strictEqual(quote.valid, true,
         'the dry-run-backed EXECUTE quote must validate the call')
     assert.strictEqual(quote.validated, true,
@@ -255,6 +270,7 @@ async function setUp(suite) {
 
     await seedDustSafePrices()
 
+    await assertPublicExecuteRefused(executeWire('ping', []))
     const cheapQuote = await quoteExecute(executeWire('ping', []))
     assert.strictEqual(Number(cheapQuote.gasCost), EXECUTE_BASE_GAS,
         'the cheap call must quote only VM_EXECUTE_BASE')
