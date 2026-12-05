@@ -11,6 +11,8 @@
 const assert = require('assert')
 const cryptoHelper = require('../helpers/core/cryptoHelper')
 const stakeHelper = require('../helpers/stakeHelper')
+// Generate Ed25519 signing keys as 64-hex pubkeys and sign their key proofs
+// with the shared helper (same pattern as staking.test.js).
 const keyProof = require('../helpers/keyProof')
 const vmHelper = require('../helpers/vmHelper')
 const gasHelper = require('../helpers/gasHelper')

@@ -22,6 +22,8 @@
 const { expect } = require('chai');
 const { makeSdk, submit, fundedGasAddress, submitOpts, GAS_TICK } = require('./helpers/sdkHelper');
 const stakeTeardown = require('../helpers/stakeTeardown');
+// Sign each STAKE key claim with a fresh Ed25519 validator signing key (64-hex
+// pubkey, as the connector suite uses) from the shared key-proof helper.
 const keyProofHelper = require('../helpers/keyProof');
 
 const STAKE_GATED_CONTRACT = `
@@ -69,6 +71,7 @@ async function deployStakeableContract() {
 }
 
 async function stakeAgainstContract() {
+    // Prove ownership of the new signing key, bound to this contract and tick.
     const signingKey = keyProofHelper.generateSigningKey();
     const signingPubkey = signingKey.signingPubkey;
     const proof = keyProofHelper.signKeyProof(signingKey.privateKey, {
