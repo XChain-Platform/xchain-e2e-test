@@ -60,6 +60,7 @@ const axios = require('axios');
 const { execFileSync } = require('child_process');
 const { minerRpc } = require('../helpers/minerRpc');
 const { makeSdk, submit, fundedGasAddress, mine, submitOpts } = require('./helpers/sdkHelper');
+const keyProofHelper = require('../helpers/keyProof');
 const federation = require('./helpers/xcallFederationPlan');
 
 // Short-deadline caller: deadlineBlocks 10 is the protocol minimum.
@@ -293,42 +294,52 @@ function registerQuorumPlanTest() {
     });
 }
 
+async function prepareExpirySuite() {
+    sdk = makeSdk();
+    deployer = await fundedGasAddress(sdk, 1);
+    console.log('    [xcall-exp] deployer=' + deployer.address);
+}
+
+async function restoreFederation() {
+    for (const name of [...stopped]) {
+        try { dockerStart(name); } catch (e) { console.error('    [xcall-exp] FAILED to restart ' + name + ': ' + e.message); }
+    }
+    if (!stopped.size) console.log('    [xcall-exp] federation restored');
+}
+
+async function stakeRelayValidator() {
+    const hubPubkey = process.env.XCALL_HUB_PUBKEY;
+    const hubSeed = process.env.XCALL_HUB_SIGNING_SEED;
+    expect(hubPubkey, 'XCALL_HUB_PUBKEY env (the relay hub\'s Ed25519 pubkey)').to.match(/^[0-9a-f]{64}$/);
+    expect(hubSeed, 'XCALL_HUB_SIGNING_SEED env').to.match(/^[0-9a-fA-F]{64}$/);
+    const proof = keyProofHelper.signKeyProof(hubSeed, {
+        network: global.NETWORK, coin: global.COIN_CODE, source: deployer.address,
+        action: keyProofHelper.STAKE, version: 1,
+    }, hubPubkey);
+    try {
+        const res = await submit(sdk,
+            // stake-teardown-ok: seats the fixed relay hub key this venue keeps seated; a release would block its re-stake for the cooldown while the already-in-use branch reads it as seated.
+            { action: 'STAKE', params: {
+                amount: '5000.00000000', signingPubkey: hubPubkey, keyProof: proof,
+            } },
+            { pubkey: deployer.address, change: deployer.address },
+            submitOpts({ wif: deployer.wif })
+        );
+        expect(res.indexed.status).to.equal('valid');
+    } catch (e) {
+        if (!/SIGNING_PUBKEY \(already in use\)/.test(String(e.message))) throw e;
+        console.log('    [xcall-exp] hub pubkey already staked, reusing the active stake');
+    }
+    await mine(8);
+}
+
 describe('[sdk] cross-chain call deadline expiry (federation below quorum)', function () {
     this.timeout(0);
 
-    before(async function () {
-        sdk = makeSdk();
-        deployer = await fundedGasAddress(sdk, 1);
-        console.log('    [xcall-exp] deployer=' + deployer.address);
-    });
+    before(prepareExpirySuite);
+    after(restoreFederation);
 
-    after(async function () {
-        // ALWAYS restore the whole federation, even when an assertion failed
-        // mid-suite: a drill that leaves a venue under quorum breaks every
-        // XCALL suite that runs after it.
-        for (const name of [...stopped]) {
-            try { dockerStart(name); } catch (e) { console.error('    [xcall-exp] FAILED to restart ' + name + ': ' + e.message); }
-        }
-        if (!stopped.size) console.log('    [xcall-exp] federation restored');
-    });
-
-    it('STAKE the relay validator for the cross_chain capability (idempotent top-up)', async function () {
-        const hubPubkey = process.env.XCALL_HUB_PUBKEY;
-        expect(hubPubkey, 'XCALL_HUB_PUBKEY env (the relay hub\'s Ed25519 pubkey)').to.match(/^[0-9a-f]{64}$/);
-        try {
-            const res = await submit(sdk,
-                // stake-teardown-ok: seats the fixed relay hub key this venue keeps seated; a release would block its re-stake for the cooldown while the already-in-use branch reads it as seated.
-                { action: 'STAKE', params: { amount: '5000.00000000', signingPubkey: hubPubkey } },
-                { pubkey: deployer.address, change: deployer.address },
-                submitOpts({ wif: deployer.wif })
-            );
-            expect(res.indexed.status).to.equal('valid');
-        } catch (e) {
-            if (!/SIGNING_PUBKEY \(already in use\)/.test(String(e.message))) throw e;
-            console.log('    [xcall-exp] hub pubkey already staked, reusing the active stake');
-        }
-        await mine(8);
-    });
+    it('STAKE the relay validator for the cross_chain capability (idempotent top-up)', stakeRelayValidator);
 
     registerQuorumPlanTest();
 

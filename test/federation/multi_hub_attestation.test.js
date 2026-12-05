@@ -165,7 +165,8 @@ async function startAndStakeHubs() {
         // at/above STAKE_WEIGHTED_QUORUM (armed at genesis on regtest).
         await gasHelper.ensureGasBalance(addr, '20000')
         await internalSettleStack()
-        const result = await stakeHelper.sendStakeV1(addr, '15000.00000000', pubkeys[i])
+        const result = await stakeHelper.sendStakeV1(addr, '15000.00000000', pubkeys[i],
+            mvh.identities[i].privkeyHex)
         assert.strictEqual(result.stake.status, 'valid', 'stake ' + i + ' should be valid')
         stakers.push({ addressInfo: addr, pubkey: pubkeys[i] })
     }

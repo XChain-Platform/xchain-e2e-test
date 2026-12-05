@@ -152,7 +152,8 @@ module.exports = {
         const validator = new attestationHelper.MockAttestationValidator()
         const stakeSource = await cryptoHelper.getNewFundedAddress('attest-cap-val', COIN, NETWORK, null, 'legacy', 0, 0.02)
         await gasHelper.ensureGasBalance(stakeSource, '20000')
-        await stakeHelper.sendStakeV1(stakeSource, '15000.00000000', validator.pubkey)
+        await stakeHelper.sendStakeV1(stakeSource, '15000.00000000', validator.pubkey,
+            validator.privateKey)
         validator.source = stakeSource.address
         attestationHelper.registerStakedValidator(validator)
         await regtestMinerConnector.generateBlocks(stakeHelper.ATTESTATION_STAKE_VISIBLE_BLOCKS)

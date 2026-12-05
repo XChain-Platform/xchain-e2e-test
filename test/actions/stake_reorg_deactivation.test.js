@@ -9,13 +9,14 @@
 // contact legal@dankest.llc.
 
 const assert = require('assert')
-const crypto = require('crypto')
 const cryptoHelper = require('../helpers/core/cryptoHelper')
 const stakeHelper = require('../helpers/stakeHelper')
+const keyProof = require('../helpers/keyProof')
 const gasHelper = require('../helpers/gasHelper')
 
 let stakerAddr = null
 let signingPubkey = null
+let signingPrivateKey = null
 
 async function setupStakeReorg() {
     // STAKE/UNSTAKE are BTC-only by protocol design. The indexer action
@@ -33,8 +34,9 @@ async function setupStakeReorg() {
     await gasHelper.ensureGasBalance(stakerAddr, '3000')
 
     // Ed25519 signing keypair (64 hex chars = 32-byte pubkey; strip 12-byte SPKI prefix).
-    const { publicKey } = crypto.generateKeyPairSync('ed25519')
-    signingPubkey = publicKey.export({ format: 'der', type: 'spki' }).subarray(12).toString('hex')
+    const signingKey = keyProof.generateSigningKey()
+    signingPubkey = signingKey.signingPubkey
+    signingPrivateKey = signingKey.privateKey
 }
 
 async function q(sql, params) {
@@ -106,7 +108,8 @@ describe('Stake Reorg: UNSTAKE rolls back, deactivation_block re-NULLs on the su
     it('orphaning the UNSTAKE block clears the stale deactivation_block and keeps the stake valid', async function () {
         // STAKE in an early block. The helper waits for confirmation+indexing, so it
         // lands in a surviving block below the UNSTAKE we will orphan.
-        const stakeRes = await stakeHelper.sendStakeV1(stakerAddr, '1000.00000000', signingPubkey)
+        const stakeRes = await stakeHelper.sendStakeV1(stakerAddr, '1000.00000000',
+            signingPubkey, signingPrivateKey)
         assert(stakeRes.stake, 'STAKE must be indexed')
         assert.strictEqual(stakeRes.stake.status, 'valid', 'STAKE status should be valid')
         const pre = await deactivationOf(signingPubkey)

@@ -9,9 +9,9 @@
 // contact legal@dankest.llc.
 
 const assert = require('assert')
-const crypto = require('crypto')
 const cryptoHelper = require('../../helpers/core/cryptoHelper')
 const stakeHelper = require('../../helpers/stakeHelper')
+const keyProof = require('../../helpers/keyProof')
 const gasHelper = require('../../helpers/gasHelper')
 
 describe('Staking: STAKE, UNSTAKE, DELEGATE (capability model)', function () {
@@ -22,6 +22,7 @@ describe('Staking: STAKE, UNSTAKE, DELEGATE (capability model)', function () {
     describe('DELEGATE v0: Rotate signing key', function () {
         let delegateAddr = null
         let delegatePubkey = null
+        let delegatePrivateKey = null
 
         before(async function () {
             delegateAddr = await cryptoHelper.getNewFundedAddress(
@@ -29,12 +30,13 @@ describe('Staking: STAKE, UNSTAKE, DELEGATE (capability model)', function () {
             )
             await gasHelper.ensureGasBalance(delegateAddr, '2000')
 
-            const { publicKey } = crypto.generateKeyPairSync('ed25519')
-            const spkiDer = publicKey.export({ format: 'der', type: 'spki' })
-            delegatePubkey = spkiDer.subarray(12).toString('hex')
+            const signingKey = keyProof.generateSigningKey()
+            delegatePubkey = signingKey.signingPubkey
+            delegatePrivateKey = signingKey.privateKey
 
             // Stake first
-            await stakeHelper.sendStakeV1(delegateAddr, '1000.00000000', delegatePubkey)
+            await stakeHelper.sendStakeV1(delegateAddr, '1000.00000000', delegatePubkey,
+                delegatePrivateKey)
             // Advance past ACTIVATION_DELAY_BLOCKS so DELEGATE sees an active stake.
             // Pause the auto-miner around this deterministic height advance.
             await regtestMinerConnector.pauseMining()
@@ -46,11 +48,11 @@ describe('Staking: STAKE, UNSTAKE, DELEGATE (capability model)', function () {
         })
 
         it('should delegate to a new signing key', async function () {
-            const { publicKey } = crypto.generateKeyPairSync('ed25519')
-            const spkiDer = publicKey.export({ format: 'der', type: 'spki' })
-            const newPubkey = spkiDer.subarray(12).toString('hex')
+            const signingKey = keyProof.generateSigningKey()
+            const newPubkey = signingKey.signingPubkey
 
-            const result = await stakeHelper.sendDelegateV0(delegateAddr, newPubkey)
+            const result = await stakeHelper.sendDelegateV0(delegateAddr, newPubkey,
+                signingKey.privateKey)
             assert(result.delegation, 'Delegation record should exist in DB')
             assert.strictEqual(result.delegation.status, 'valid', 'Delegation status should be valid')
         })

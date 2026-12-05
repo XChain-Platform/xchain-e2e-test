@@ -23,17 +23,13 @@
  ********************************************************************/
 
 const assert       = require('assert')
-const crypto       = require('crypto')
 const cryptoHelper = require('../helpers/core/cryptoHelper')
 const stakeHelper  = require('../helpers/stakeHelper')
+const keyProof     = require('../helpers/keyProof')
 const vmHelper     = require('../helpers/vmHelper')
 const gasHelper    = require('../helpers/gasHelper')
 const { waitForIndexerAtTip } = require('../helpers/indexerWait')
 
-function newSigningPubkey(){
-    const { publicKey } = crypto.generateKeyPairSync('ed25519')
-    return publicKey.export({ format: 'der', type: 'spki' }).subarray(12).toString('hex')
-}
 const STAKE_GATED_CONTRACT = `
     module.exports = {
         meta: { name: 'Stake Gate Reorg', description: 'Reports the staked amount so a reorg can be observed against contract stake.', version: '1.0.0' },
@@ -85,7 +81,7 @@ async function deployStakeableContract(){
 async function prepareStaker(){
     const staker = await cryptoHelper.getNewFundedAddress('csreorg-staker', COIN, NETWORK, null, 'legacy', 0, 1)
     await gasHelper.ensureGasBalance(staker, '2000')
-    return { staker, pubkey: newSigningPubkey() }
+    return { staker, signingKey: keyProof.generateSigningKey() }
 }
 describe('Contract Staking Reorg: a STAKE v3 row rolls back when its block is orphaned', function () {
     this.timeout(0)
@@ -97,9 +93,11 @@ describe('Contract Staking Reorg: a STAKE v3 row rolls back when its block is or
         assert(dep.contract && dep.contract.status === 'valid', 'stakeable contract deploys clean')
         const ci = dep.contract.action_index
         await mine(2)   // bury the DEPLOY so the STAKE is isolatable in a later block
-        const { staker, pubkey } = await prepareStaker()
+        const { staker, signingKey } = await prepareStaker()
+        const pubkey = signingKey.signingPubkey
 
-        const s = await stakeHelper.sendStakeV3(staker, '400.00000000', pubkey, ci, 'XCHAIN')
+        const s = await stakeHelper.sendStakeV3(staker, '400.00000000', pubkey, ci, 'XCHAIN',
+            signingKey.privateKey)
         assert.strictEqual(s.stake.status, 'valid', 'STAKE v3 valid pre-reorg')
         const rows = await stakeRows(ci, 'XCHAIN', staker.address)
         assert.strictEqual(rows.length, 1, 'one contract_stakes row pre-reorg')

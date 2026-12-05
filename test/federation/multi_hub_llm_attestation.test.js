@@ -101,7 +101,8 @@ async function setUpMultiHubLlm(context) {
         await internalSettleStack()
         await gasHelper.ensureGasBalance(addr, '35000')
         await internalSettleStack()
-        const result = await stakeHelper.sendStakeV1(addr, '30000.00000000', pubkeys[i])
+        const result = await stakeHelper.sendStakeV1(addr, '30000.00000000', pubkeys[i],
+            mvh.identities[i].privkeyHex)
         assert.strictEqual(result.stake.status, 'valid', 'stake ' + i + ' should be valid')
         stakers.push({ addressInfo: addr, pubkey: pubkeys[i] })
     }

@@ -28,6 +28,7 @@
 const { expect } = require('chai');
 const axios = require('axios');
 const { makeSdk, submit, fundedGasAddress, mine, submitOpts } = require('./sdkHelper');
+const keyProofHelper = require('../../helpers/keyProof');
 
 // Source-indexer JSON-RPC endpoint (same default the XCALL suites use).
 const SOURCE_INDEXER_URL = 'http://' + (process.env.INDEXER_URL || 'localhost') + ':' + (process.env.INDEXER_API_PORT || '3024');
@@ -85,18 +86,28 @@ function registerStakeValidatorTest() {
         // 2f+1 drill keep the down-first hub strictly under 1/3 of total stake.
         const specs = String(process.env.XCALL_STAKE_PUBKEYS || '').split(',').map(s => s.trim()).filter(Boolean)
             .map(s => { const [pk, amt] = s.split(':'); return { pubkey: pk, amount: amt || '5000' }; });
+        const seeds = String(process.env.XCALL_STAKE_SIGNING_SEEDS || '').split(',')
+            .map(s => s.trim()).filter(Boolean);
         expect(specs.length, 'XCALL_STAKE_PUBKEYS must list at least one `pubkey` or `pubkey:amount` entry').to.be.above(0);
+        expect(seeds.length, 'XCALL_STAKE_SIGNING_SEEDS must parallel XCALL_STAKE_PUBKEYS').to.equal(specs.length);
+        specs.forEach((spec, index) => { spec.seed = seeds[index]; });
         for (const s of specs) {
             expect(s.pubkey, 'signingPubkey must be a 64-hex Ed25519 key').to.match(/^[0-9a-f]{64}$/);
             expect(s.amount, 'stake amount must be numeric').to.match(/^[0-9]+(\.[0-9]+)?$/);
         }
         const sdk = makeSdk();
-        for (const { pubkey, amount } of specs) {
+        for (const { pubkey, amount, seed } of specs) {
             const staker = await fundedGasAddress(sdk, 1);
             try {
+                const proof = keyProofHelper.signKeyProof(seed, {
+                    network: global.NETWORK, coin: global.COIN_CODE, source: staker.address,
+                    action: keyProofHelper.STAKE, version: 1,
+                }, pubkey);
                 const res = await submit(sdk,
                     // stake-teardown-ok: seats the operator-supplied federation keys this venue keeps seated, so a release at run end would unseat the relay federation.
-                    { action: 'STAKE', params: { amount: Number(amount).toFixed(8), signingPubkey: pubkey } },
+                    { action: 'STAKE', params: {
+                        amount: Number(amount).toFixed(8), signingPubkey: pubkey, keyProof: proof,
+                    } },
                     { pubkey: staker.address, change: staker.address },
                     submitOpts({ wif: staker.wif })
                 );

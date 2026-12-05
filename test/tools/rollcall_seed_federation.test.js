@@ -207,7 +207,8 @@ async function stakeRosterEntry(entry, already, tip0){
     console.log('    minted gas     : ' + (want + GAS_HEADROOM) + ' XCHAIN in ' + mints + ' mint(s) ' +
                 '(cap ' + cap + ' per transaction)')
 
-    const res = await stakeHelper.sendStakeV1(addr, want.toFixed(0) + '.00000000', entry.pubkey)
+    const res = await stakeHelper.sendStakeV1(addr, want.toFixed(0) + '.00000000', entry.pubkey,
+        entry.seed)
     console.log('    STAKE v1       : ' + want + ' XCHAIN, tx ' + res.txHash)
     seeded.push({ entry, address: addr.address, staked: true })
 }

@@ -162,7 +162,8 @@ async function stakeNodeProofClaimants() {
             await internalSettleStack()
             await gasHelper.ensureGasBalance(addr, '3000')
             await internalSettleStack()
-            const res = await stakeHelper.sendStakeV1(addr, '2500.00000000', identities[i].pubkeyHex)
+            const res = await stakeHelper.sendStakeV1(addr, '2500.00000000',
+                identities[i].pubkeyHex, identities[i].privkeyHex)
             assert.strictEqual(res.stake.status, 'valid', 'stake ' + i + ' should be valid')
         }
         await regtestMinerConnector.generateBlocks(7)   // activation window

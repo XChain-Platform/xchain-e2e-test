@@ -181,7 +181,7 @@ function settle(x, roles, role, term, dl) {
         // http_get PROVIDER floor (10000), which the responsible-set
         // derivation enforces at/above STAKE_WEIGHTED_QUORUM (armed at genesis on regtest).
         await gasHelper.ensureGasBalance(stakeSource, '20000')
-        await stakeHelper.sendStakeV1(stakeSource, '15000.00000000', v.pubkey)
+        await stakeHelper.sendStakeV1(stakeSource, '15000.00000000', v.pubkey, v.privateKey)
         v.source = stakeSource.address
         stakedValidators.push(v)
         return v
