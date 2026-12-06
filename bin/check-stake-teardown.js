@@ -171,27 +171,29 @@ function quotedToken(source, start, quote, line){
 
 function templateToken(source, start, line){
     const template = templateInterpolations(source, start)
+    const quasis = ['']
     let partIndex = 0
-    let i = start + 1, value = '', tokenLine = line
+    let i = start + 1, tokenLine = line
     while (i < source.length){
-        if (source[i] === '`') return { end: i + 1, line: tokenLine, value, parts: template.parts }
+        if (source[i] === '`')
+            return { end: i + 1, line: tokenLine, value: quasis.join(UNKNOWN), parts: template.parts, quasis }
         if (source[i] === '$' && source[i + 1] === '{'){
             const part = template.parts[partIndex++]
             const end = source[part.codeEnd] === '}' ? part.codeEnd + 1 : part.codeEnd
             tokenLine += (source.slice(i, end).match(/\n/g) || []).length
-            value += UNKNOWN
+            quasis.push('')
             i = end
             continue
         }
         if (source[i] === '\n') tokenLine++
         if (source[i] === '\\' && i + 1 < source.length){
             const decoded = decodeEscape(source, i)
-            value += decoded.value
+            quasis[quasis.length - 1] += decoded.value
             tokenLine += decoded.newlines
             i = decoded.next
-        } else value += source[i++]
+        } else quasis[quasis.length - 1] += source[i++]
     }
-    return { end: i, line: tokenLine, value, parts: template.parts }
+    return { end: i, line: tokenLine, value: quasis.join(UNKNOWN), parts: template.parts, quasis }
 }
 
 // A deliberately small lexer is enough here and keeps this gate runnable before
@@ -234,9 +236,16 @@ function tokensFor(source, from = 0, to = source.length, firstLine = 1, nested =
         }
         if (source[i] === '`'){
             const parsed = templateToken(source, i, line)
-            tokens.push({ type: 'template', value: parsed.value, line, endLine: parsed.line, start })
+            tokens.push({ type: 'template', value: parsed.value, line, endLine: parsed.line, start,
+                parts: parsed.parts, quasis: parsed.quasis })
             nested.push(...parsed.parts)
             i = parsed.end; line = parsed.line
+            continue
+        }
+        const number = /^(?:0[xX][0-9a-fA-F]+|0[bB][01]+|0[oO][0-7]+|\d+(?:\.\d*)?(?:[eE][+-]?\d+)?|\.\d+(?:[eE][+-]?\d+)?)(?:n)?/.exec(source.slice(i))
+        if (number){
+            tokens.push({ type: 'number', value: number[0], line, endLine: line, start })
+            i += number[0].length
             continue
         }
         const identifier = /^[A-Za-z_$][\w$]*/.exec(source.slice(i))
@@ -264,7 +273,7 @@ function tokenStreams(source){
         const line = 1 + (source.slice(0, part.codeStart).match(/\n/g) || []).length
         const tokens = tokensFor(source, part.codeStart, part.codeEnd, line, nested, part.regexEnds)
         nested.forEach((inner) => pending.push({ part: inner, parent: streams.length }))
-        streams.push({ tokens, parent })
+        streams.push({ tokens, parent, part })
     }
     return streams
 }
@@ -298,18 +307,44 @@ function expressionEnd(tokens, start){
     return tokens.length
 }
 
-// An interpolation sees the bindings of the code around it, shadowed by its own;
-// the code around it never sees a binding declared inside it. Each binding keeps
-// the scope it was declared in, so its initializer resolves there.
-function bindingMap(tokens, inherited = new Map()){
-    const bindings = new Map(inherited)
+// Resolve declarations only where their brace scope encloses the use. Keep an
+// interpolation's enclosing bindings as a fallback that its own declarations shadow.
+function bindingMap(tokens, inherited = null, inheritedToken = null){
+    const bindings = { declarations: new Map(), inherited, inheritedToken, localDeclarations: [] }
+    const scope = []
+    let nextScope = 0
+    for (const token of tokens){
+        if (token.value === '}') scope.pop()
+        token.scope = scope.slice()
+        if (token.value === '{') scope.push(++nextScope)
+    }
     for (let i = 0; i + 3 < tokens.length; i++){
         if (!['const', 'let', 'var'].includes(tokens[i].value) ||
             tokens[i + 1].type !== 'identifier' || tokens[i + 2].value !== '=') continue
-        bindings.set(tokens[i + 1].value,
-            { tokens, start: i + 3, end: expressionEnd(tokens, i + 3), scope: bindings })
+        const name = tokens[i + 1].value
+        const bound = { tokens, start: i + 3, end: expressionEnd(tokens, i + 3), scope: bindings,
+            lexicalScope: tokens[i].scope }
+        if (!bindings.declarations.has(name)) bindings.declarations.set(name, [])
+        bindings.declarations.get(name).push(bound)
+        bindings.localDeclarations.push(bound)
     }
     return bindings
+}
+
+function scopeContains(outer, inner){
+    return outer.length <= inner.length && outer.every((part, index) => part === inner[index])
+}
+
+function bindingFor(bindings, name, token){
+    const candidates = (bindings.declarations.get(name) || [])
+        .filter((bound) => scopeContains(bound.lexicalScope, token.scope || []))
+    if (candidates.length){
+        const depth = Math.max(...candidates.map((bound) => bound.lexicalScope.length))
+        const nearest = candidates.filter((bound) => bound.lexicalScope.length === depth)
+        return nearest.length === 1 ? nearest[0] : null
+    }
+    return bindings.inherited && bindings.inheritedToken
+        ? bindingFor(bindings.inherited, name, bindings.inheritedToken) : null
 }
 
 function stripParens(tokens, start, end){
@@ -341,12 +376,32 @@ function expressionValue(tokens, bindings, start, end, seen = new Set()){
     if (sums.length > 1) return sums.map((p) => expressionValue(tokens, bindings, p.start, p.end, seen)).join('')
     if (end === start + 1){
         const token = tokens[start]
-        if (token.type === 'string' || token.type === 'template') return token.value
-        if (token.type === 'identifier' && bindings.has(token.value) && !seen.has(token.value)){
+        if (token.type === 'string') return token.value
+        if (token.type === 'number'){
+            try {
+                return token.value.endsWith('n')
+                    ? String(BigInt(token.value.slice(0, -1))) : String(Number(token.value))
+            } catch {
+                return UNKNOWN
+            }
+        }
+        if (token.type === 'template'){
+            let value = token.quasis[0]
+            token.parts.forEach((part, index) => {
+                const resolved = part.tokens
+                    ? expressionValue(part.tokens, part.scope, 0, part.tokens.length, seen) : UNKNOWN
+                value += resolved + token.quasis[index + 1]
+            })
+            return value
+        }
+        const bound = token.type === 'identifier' && !seen.has(token.value)
+            ? bindingFor(bindings, token.value, token) : null
+        if (bound){
             const nextSeen = new Set(seen); nextSeen.add(token.value)
-            const bound = bindings.get(token.value)
             return expressionValue(bound.tokens, bound.scope, bound.start, bound.end, nextSeen)
         }
+        if (token.type === 'identifier' && ['true', 'false', 'null', 'undefined'].includes(token.value))
+            return token.value
         return UNKNOWN
     }
     if (tokens[start].value === '['){
@@ -368,19 +423,40 @@ function isStake(value){
     return value === 'STAKE' || /^STAKE(?:\u0000)*\|/.test(value)
 }
 
+function unknownPatternMatchesStake(value){
+    if (!value.includes(UNKNOWN)) return false
+    const escaped = value.split(UNKNOWN).map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    return new RegExp('^' + escaped.join('.*') + '$').test('STAKE')
+}
+
+function couldStartStake(value){
+    if (isStake(value)) return true
+    const separator = value.indexOf('|')
+    const head = separator < 0 ? value : value.slice(0, separator)
+    return unknownPatternMatchesStake(head)
+}
+
+function couldEqualStake(value){
+    if (value === 'STAKE') return true
+    return !value.startsWith(UNKNOWN) && unknownPatternMatchesStake(value)
+}
+
 function originFor(tokens, bindings, start, end, seen = new Set()){
     ({ start, end } = stripParens(tokens, start, end))
-    if (end === start + 1 && tokens[start].type === 'identifier' && bindings.has(tokens[start].value) &&
-        !seen.has(tokens[start].value)){
+    const direct = end === start + 1 && tokens[start].type === 'identifier' &&
+        !seen.has(tokens[start].value) ? bindingFor(bindings, tokens[start].value, tokens[start]) : null
+    if (direct){
         const nextSeen = new Set(seen); nextSeen.add(tokens[start].value)
-        const bound = bindings.get(tokens[start].value)
-        return originFor(bound.tokens, bound.scope, bound.start, bound.end, nextSeen)
+        return originFor(direct.tokens, direct.scope, direct.start, direct.end, nextSeen)
     }
     for (let i = start; i < end; i++){
         const token = tokens[i]
+        const value = token.type === 'string' || token.type === 'template'
+            ? expressionValue(tokens, bindings, i, i + 1, seen) : ''
         if ((token.type === 'string' || token.type === 'template') &&
-            (token.value.startsWith('STAKE') || token.value === 'ST')) return token
-        const bound = token.type === 'identifier' && !seen.has(token.value) && bindings.get(token.value)
+            (value.startsWith('STAKE') || value === 'ST')) return token
+        const bound = token.type === 'identifier' && !seen.has(token.value)
+            ? bindingFor(bindings, token.value, token) : null
         if (bound && isStake(expressionValue(bound.tokens, bound.scope, bound.start, bound.end))){
             return originFor(bound.tokens, bound.scope, bound.start, bound.end, new Set([...seen, token.value]))
         }
@@ -397,7 +473,7 @@ function joinedStake(tokens, bindings, start){
     const separator = expressionValue(tokens, bindings, close + 4, callClose)
     if (separator !== '|') return null
     for (const part of splitTopLevel(tokens, start + 1, close, ',')){
-        if (expressionValue(tokens, bindings, part.start, part.end) === 'STAKE')
+        if (couldEqualStake(expressionValue(tokens, bindings, part.start, part.end)))
             return originFor(tokens, bindings, part.start, part.end)
     }
     return null
@@ -405,11 +481,11 @@ function joinedStake(tokens, bindings, start){
 
 function calledBuilder(tokens, bindings, start, end, seen = new Set()){
     ({ start, end } = stripParens(tokens, start, end))
-    if (end === start + 1 && tokens[start]?.type === 'identifier' && bindings.has(tokens[start].value) &&
-        !seen.has(tokens[start].value)){
+    const direct = end === start + 1 && tokens[start]?.type === 'identifier' &&
+        !seen.has(tokens[start].value) ? bindingFor(bindings, tokens[start].value, tokens[start]) : null
+    if (direct){
         const nextSeen = new Set(seen); nextSeen.add(tokens[start].value)
-        const bound = bindings.get(tokens[start].value)
-        return calledBuilder(bound.tokens, bound.scope, bound.start, bound.end, nextSeen)
+        return calledBuilder(direct.tokens, direct.scope, direct.start, direct.end, nextSeen)
     }
     let open = start
     while (tokens[open] && tokens[open].value !== '(') open++
@@ -422,11 +498,11 @@ function calledBuilder(tokens, bindings, start, end, seen = new Set()){
 
 function isStakeHelperBuilt(tokens, bindings, start, end, seen = new Set()){
     ({ start, end } = stripParens(tokens, start, end))
-    if (end === start + 1 && tokens[start]?.type === 'identifier' && bindings.has(tokens[start].value) &&
-        !seen.has(tokens[start].value)){
+    const direct = end === start + 1 && tokens[start]?.type === 'identifier' &&
+        !seen.has(tokens[start].value) ? bindingFor(bindings, tokens[start].value, tokens[start]) : null
+    if (direct){
         const nextSeen = new Set(seen); nextSeen.add(tokens[start].value)
-        const bound = bindings.get(tokens[start].value)
-        return isStakeHelperBuilt(bound.tokens, bound.scope, bound.start, bound.end, nextSeen)
+        return isStakeHelperBuilt(direct.tokens, direct.scope, direct.start, direct.end, nextSeen)
     }
     let open = start
     while (tokens[open] && tokens[open].value !== '(') open++
@@ -453,8 +529,9 @@ function staticallyFalsy(tokens, bindings, start, end, seen = new Set()){
     if (end === start + 1 && (first.type === 'string' || first.type === 'template')) return first.value === ''
     if (end === start + 1 && first.type === 'identifier'){
         if (FALSY_WORDS.has(first.value)) return true
-        if (!bindings.has(first.value) || seen.has(first.value)) return false
-        const bound = bindings.get(first.value)
+        if (seen.has(first.value)) return false
+        const bound = bindingFor(bindings, first.value, first)
+        if (!bound) return false
         return staticallyFalsy(bound.tokens, bound.scope, bound.start, bound.end, new Set([...seen, first.value]))
     }
     const digits = tokens.slice(start, end).map((t) => t.value).join('').replace(/^[+-]/, '')
@@ -546,10 +623,12 @@ function siteCollector(lines, comments, rel){
 function scanTokenStream(tokens, bindings, collector, rel){
     for (let i = 0; i < tokens.length; i++){
         const token = tokens[i]
-        if ((token.type === 'string' || token.type === 'template') && token.value !== 'STAKE' && isStake(token.value)) collector.add(token)
+        const literalValue = token.type === 'string' || token.type === 'template'
+            ? expressionValue(tokens, bindings, i, i + 1) : ''
+        if (literalValue !== 'STAKE' && isStake(literalValue)) collector.add(token)
         if (token.value === '[') collector.add(joinedStake(tokens, bindings, i))
         const action = actionValueSpan(tokens, i)
-        if (action && expressionValue(tokens, bindings, action.start, action.end) === 'STAKE')
+        if (action && couldEqualStake(expressionValue(tokens, bindings, action.start, action.end)))
             collector.add(originFor(tokens, bindings, action.start, action.end))
         if (token.value !== 'createAndSendTransaction' || tokens[i + 1]?.value !== '(') continue
         const close = matching(tokens, i + 1, '(', ')')
@@ -565,7 +644,7 @@ function scanTokenStream(tokens, bindings, collector, rel){
         if (isStake(value)) origin = originFor(tokens, bindings, payload.start, payload.end)
         else if (joined) origin = joined
         // Treat an unresolved head as unresolved even when the payload tail is literal.
-        else if (value.startsWith(UNKNOWN) &&
+        else if (couldStartStake(value) &&
             !isStakeHelperBuilt(tokens, bindings, payload.start, payload.end) &&
             !isKnownNonStakePayload(tokens, rel, payload.start, payload.end)){
             const builder = calledBuilder(tokens, bindings, payload.start, payload.end)
@@ -580,13 +659,21 @@ function scanLines(lines, rel){
     const source = lines.join('\n')
     const streams = scanNamed(rel, () => tokenStreams(source))
     const scopes = []
-    for (const stream of streams) scopes.push(bindingMap(stream.tokens, scopes[stream.parent]))
+    for (const stream of streams){
+        const parentTokens = streams[stream.parent]?.tokens || []
+        const inheritedToken = parentTokens.find((token) => token.parts?.includes(stream.part)) || null
+        scopes.push(bindingMap(stream.tokens, scopes[stream.parent], inheritedToken))
+    }
+    streams.forEach((stream, k) => {
+        stream.part.tokens = stream.tokens
+        stream.part.scope = scopes[k]
+    })
     const comments = scanNamed(rel, () => lineComments(source))
     const collector = siteCollector(lines, comments, rel)
 
     streams.forEach(({ tokens }, k) => {
-        for (const bound of scopes[k].values()){
-            if (bound.tokens === tokens && isStake(expressionValue(tokens, bound.scope, bound.start, bound.end)))
+        for (const bound of scopes[k].localDeclarations){
+            if (isStake(expressionValue(tokens, bound.scope, bound.start, bound.end)))
                 collector.add(originFor(tokens, bound.scope, bound.start, bound.end))
         }
         scanTokenStream(tokens, scopes[k], collector, rel)

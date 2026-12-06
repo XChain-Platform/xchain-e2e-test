@@ -17,7 +17,7 @@ const path   = require('path');
 
 const { parseAnchorV3 } = require('../../helpers/anchor_fold/parse_anchor_v3');
 
-let buildAnchorV3Payload;
+let StateAnchorPublisher;
 let golden;
 
 function sha256(value) {
@@ -42,10 +42,33 @@ function resolveFixtureReference(bundle, field) {
     return golden.fixture.bundle_v3[field];
 }
 
-function resolveArchiveFreeFixture() {
-    const bundle = golden.fixture.bundle_v3_no_archive;
-    bundle.sections = resolveFixtureReference(bundle, 'sections');
-    bundle.attest_sigs = resolveFixtureReference(bundle, 'attest_sigs');
+function vectorSections(bundle, decoyWrapper) {
+    return resolveFixtureReference(bundle, 'sections').map(row => ({
+        ...row,
+        validator_signatures: JSON.stringify(decoyWrapper && row.chain === 'BTC'
+            ? [{ pubkey: 'decoy-pubkey', sig: 'decoy-signature' }]
+            : row.validator_signatures)
+    }));
+}
+
+function vectorArchive(bundle) {
+    const wrapper = resolveFixtureReference(bundle, 'sections').find(row => row.chain === 'BTC');
+    return {
+        wrapperSectionIndex: bundle.wrapper_section_index,
+        batchSeq: bundle.match_batch_seq,
+        count: bundle.match_count,
+        crc: bundle.batch_crc32,
+        chunks: [bundle.archive_b64],
+        signatures: wrapper.validator_signatures
+    };
+}
+
+function buildFixturePayload(bundle) {
+    const publisher = Object.create(StateAnchorPublisher.prototype);
+    const header = { network: bundle.network, snapshot_block: bundle.snapshot_block };
+    const archive = bundle.archive_count === 0 ? null : vectorArchive(bundle);
+    return publisher.buildV3Payload(header, vectorSections(bundle, archive !== null), archive,
+        bundle.publisher, resolveFixtureReference(bundle, 'attest_sigs'));
 }
 
 function expectedArchive(bundle) {
@@ -69,21 +92,19 @@ describe('ANCHOR v3 hub serializer parity', function () {
             this.skip();
             return;
         }
-        ({ buildAnchorV3Payload } = require(path.join(
-            hubRoot, 'src/anchor/publisher/fold/v3_payload.js')));
+        StateAnchorPublisher = require(path.join(hubRoot, 'src/anchor/publisher'));
         golden = require(path.join(hubRoot, 'test/fixtures/anchor_canonical_vectors.json'));
-        resolveArchiveFreeFixture();
     });
 
     it('serializes the archive-bearing fixture byte for byte and by sha256', function () {
-        const actual = buildAnchorV3Payload(golden.fixture.bundle_v3);
+        const actual = buildFixturePayload(golden.fixture.bundle_v3);
         assert.strictEqual(actual, golden.vectors.v3, 'archive-bearing v3 bytes');
         assert.strictEqual(sha256(actual), sha256(golden.vectors.v3),
             'archive-bearing v3 sha256');
     });
 
     it('serializes the archive-free fixture byte for byte and by sha256', function () {
-        const actual = buildAnchorV3Payload(golden.fixture.bundle_v3_no_archive);
+        const actual = buildFixturePayload(golden.fixture.bundle_v3_no_archive);
         assert.strictEqual(actual, golden.vectors.v3_no_archive, 'archive-free v3 bytes');
         assert.strictEqual(sha256(actual), sha256(golden.vectors.v3_no_archive),
             'archive-free v3 sha256');

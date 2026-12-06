@@ -29,6 +29,7 @@ function setupConnector() {
 
 function teardownConnector() {
     sinon.restore();
+    delete global.nodeConnector;
 }
 
 describe('RegtestMinerConnector', function () {
@@ -285,22 +286,25 @@ describe('RegtestMinerConnector', function () {
         it('uses the miner when it implements set_mock_time', async function () {
             axiosPostStub.resolves({ data: { result: 'ok' } });
             let nodeCalls = 0;
-            global.nodeConnector = { ['_rpc']: async () => { nodeCalls++; return null } };
-            const result = await connector.setMockTime(1785126915);
+            const bound = new RegtestMinerConnector(URL, PORT, null,
+                { ['_rpc']: async () => { nodeCalls++; return null } });
+            const result = await bound.setMockTime(1785126915);
             assert.strictEqual(result, 'ok');
             assert.strictEqual(nodeCalls, 0, 'a capable miner must not be bypassed');
             assert.strictEqual(axiosPostStub.firstCall.args[1].method, 'set_mock_time');
-            delete global.nodeConnector;
         });
 
         it('falls back to the node RPC when the miner has no set_mock_time', async function () {
             axiosPostStub.resolves({ data: { error: 'Method not found - set_mock_time' } });
             const seen = [];
-            global.nodeConnector = { ['_rpc']: async (m, a) => { seen.push([m, a]); return null } };
-            await connector.setMockTime('1785126915');
+            const ambient = [];
+            const bound = new RegtestMinerConnector(URL, PORT, null,
+                { ['_rpc']: async (m, a) => { seen.push([m, a]); return null } });
+            global.nodeConnector = { ['_rpc']: async (m, a) => { ambient.push([m, a]); return null } };
+            await bound.setMockTime('1785126915');
             assert.deepStrictEqual(seen, [['setmocktime', [1785126915]]],
                 'the timestamp must reach the node as a NUMBER, whatever the caller passed');
-            delete global.nodeConnector;
+            assert.deepStrictEqual(ambient, [], 'the ambient node must not receive this miner\'s clock pin');
         });
 
         it('rethrows a miner REFUSAL rather than routing around it', async function () {
@@ -308,16 +312,18 @@ describe('RegtestMinerConnector', function () {
             // Falling back here would drive a node the miner deliberately protected.
             axiosPostStub.resolves({ data: { error: 'refused: mainnet' } });
             let nodeCalls = 0;
-            global.nodeConnector = { ['_rpc']: async () => { nodeCalls++; return null } };
-            await assert.rejects(() => connector.setMockTime(1), /refused: mainnet/);
+            const bound = new RegtestMinerConnector(URL, PORT, null,
+                { ['_rpc']: async () => { nodeCalls++; return null } });
+            await assert.rejects(() => bound.setMockTime(1), /refused: mainnet/);
             assert.strictEqual(nodeCalls, 0);
-            delete global.nodeConnector;
         });
 
         it('keeps the miner error when no node connector is available', async function () {
             axiosPostStub.resolves({ data: { error: 'Method not found - set_mock_time' } });
-            delete global.nodeConnector;
+            let ambientCalls = 0;
+            global.nodeConnector = { ['_rpc']: async () => { ambientCalls++; return null } };
             await assert.rejects(() => connector.setMockTime(1), /Method not found/);
+            assert.strictEqual(ambientCalls, 0, 'an unbound miner must ignore the ambient node');
         });
     });
 });
@@ -373,10 +379,10 @@ describe('RegtestMinerConnector', function () {
         it('fails setMockTime loudly on a 401 instead of falling back to the node', async function () {
             axiosPostStub.rejects(httpRefusal(401, { error: 'Unauthorized: missing or invalid X-API-Key' }));
             let nodeCalls = 0;
-            global.nodeConnector = { ['_rpc']: async () => { nodeCalls++; return null } };
-            await assert.rejects(() => connector.setMockTime(1), /refused set_mock_time: Unauthorized.*MINER_API_KEY/);
+            const bound = new RegtestMinerConnector(URL, PORT, null,
+                { ['_rpc']: async () => { nodeCalls++; return null } });
+            await assert.rejects(() => bound.setMockTime(1), /refused set_mock_time: Unauthorized.*MINER_API_KEY/);
             assert.strictEqual(nodeCalls, 0, 'a key mismatch must not be routed around');
-            delete global.nodeConnector;
         });
     });
 });

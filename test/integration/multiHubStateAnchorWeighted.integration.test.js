@@ -53,14 +53,14 @@ const { MultiValidatorHub, ValidatorIdentity } = require('../helpers/multiValida
 const { startDisposableHubDb } = require('../helpers/disposableHubDb');
 const { seedWeightSnapshot }   = require('../helpers/seededWeightSnapshot');
 const { waitForMesh, waitFor } = require('../helpers/consensusWait');
-const eq = require('../../../xchain-hub/src/consensus/equivocation_header.js');
+const { matchingCheckpointRounds, checkpointRoundObservation } =
+    require('../helpers/weighted_quorum/pending_round');
+const swq = require('../../../xchain-hub/src/consensus/stake_weighted_quorum.js');
 
 // A deadline, not a settle: waitForMesh returns on the first fully-peered poll.
 const PEER_WAIT_MS = 60_000;
-// tickAll is shared by the stake-minority negative case and the healthy positive
-// one, so its window keeps its measured length and is spent POLLING: the healthy
-// federation returns as soon as every hub holds its checkpoint, while the minority
-// case can never satisfy the poll and still watches the whole window.
+// Observe the collected minority signatures before watching the no-finalization window.
+const SIGNATURE_WAIT_MS = 20_000;
 const SETTLE_MS    = 6000;
 const BLOCK_INDEX  = 100;       // seeded BTC anchor (snapshot + election block); 100 % 4 = 0 -> live leader
 
@@ -96,67 +96,109 @@ function wireCheckpointEngine(mvh) {
     }
 }
 
-async function tickAll(mvh) {
-    await Promise.all(mvh.hubs.map((h) => h.stateCheckpoints.tick().catch(() => {})));
-    await waitFor(async () => {
-        let held = 0;
-        for (const hub of mvh.hubs) {
-            try { if ((await checkpointRows(hub)).length >= 1) held++; }
-            catch (internal) { /* a hub that cannot be read has not stored it */ }
-        }
-        return { ok: held === mvh.hubs.length, held: held };
-    }, { timeoutMs: SETTLE_MS });
-}
-
 async function checkpointRows(hub) {
     return hub.db.doQuery(
         'SELECT * FROM state_checkpoints WHERE chain = ? AND network = ? AND block_index = ?',
         ['BTC', 'regtest', TIP.block_index]);
 }
 
-describe('MultiValidatorHub: STAKE_WEIGHTED_QUORUM oracle_publish checkpoint (WI-1 Suite A5, L2)', function () {
-    this.timeout(240_000);
+function assertMinorityRound(pending) {
+    assert.strictEqual(pending.weighted, true, 'the observed round must use stake weighting');
+    assert.strictEqual(pending.done, false, 'the minority round must remain unfinished');
+    const whale = pending.validators.find((v) => v.pubkey === 'ff'.repeat(32));
+    assert.ok(whale, 'the pending snapshot must retain the offline whale');
+    assert.strictEqual(whale.weight, '7000', 'the offline whale must retain 7000 weight');
+    const total = pending.validators.reduce((sum, validator) => sum + BigInt(validator.weight), 0n);
+    assert.strictEqual(total, 10000n, 'the pending snapshot must retain all 10000 weight');
+    for (const [pubkey, sig] of pending.signatures) {
+        assert.ok(ValidatorIdentity.verify(pending.canonical, sig, pubkey),
+            'the pending signature from ' + pubkey + ' must verify');
+    }
+    assert.strictEqual(swq.meetsStakeThreshold(pending.validators, pending.signatures.keys()), false,
+        'the three collected live signatures must remain below the stake threshold');
+}
 
+async function assertNoCheckpointForWindow(mvh) {
+    const stored = await waitFor(async () => {
+        const counts = await Promise.all(mvh.hubs.map(async (hub) => (await checkpointRows(hub)).length));
+        return { ok: counts.some((count) => count > 0), counts };
+    }, { timeoutMs: SETTLE_MS });
+    assert.strictEqual(stored.ok, false,
+        'a stake-minority checkpoint appeared during the observation window: ['
+        + ((stored.last && stored.last.counts) || []).join(', ') + ']');
+}
+
+async function startMinorityFixture(state, context) {
+    state.db = await startDisposableHubDb();
+    if (!state.db) { console.log('Skipping A5 (negative): no env DB and Docker unavailable'); context.skip(); }
+    state.mvh = new MultiValidatorHub({ count: 3, basePort: 33200, startCrossChain: true, startAttestation: false });
+    await state.mvh.start();
+    await waitForMesh(state.mvh, { timeoutMs: PEER_WAIT_MS });
+    const ids = state.mvh.identities;
+    state.seed = seedWeightSnapshot(state.mvh, {
+        blockIndex: BLOCK_INDEX,
+        validators: [
+            { pubkey: ids[0].pubkeyHex, source: 'sA',    weight: '1000' },
+            { pubkey: ids[1].pubkeyHex, source: 'sB',    weight: '1000' },
+            { pubkey: ids[2].pubkeyHex, source: 'sC',    weight: '1000' },
+            { pubkey: 'ff'.repeat(32),  source: 'whale', weight: '7000' },
+        ],
+    });
+    wireCheckpointEngine(state.mvh);
+}
+
+async function stopMinorityFixture(state) {
+    if (state.seed) state.seed.restore();
+    if (state.mvh) { await state.mvh.stop(); await state.mvh.dropDatabases(); }
+    if (state.db) await state.db.stop();
+}
+
+async function assertMinorityCannotFinalize(mvh) {
+    const totalWaitMs = SIGNATURE_WAIT_MS + SETTLE_MS;
+    for (const hub of mvh.hubs) {
+        assert.ok(hub.stateCheckpoints.roundTimeoutMs > totalWaitMs,
+            'the round timeout must exceed the full observation window');
+    }
+    const expectedPubkeys = mvh.identities.map((id) => id.pubkeyHex.toLowerCase()).sort();
+    await Promise.all(mvh.hubs.map((hub) => hub.stateCheckpoints.tick()));
+    const key = { chain: 'BTC', network: 'regtest', blockIndex: TIP.block_index, snapshotBlock: BLOCK_INDEX };
+    const observed = await waitFor(
+        () => checkpointRoundObservation(mvh, key, expectedPubkeys),
+        { timeoutMs: SIGNATURE_WAIT_MS });
+    assert.ok(observed.ok, 'leader did not collect the three live signatures: saw '
+        + ((observed.last && observed.last.rounds) || 0) + ' round(s), keys ['
+        + ((observed.last && observed.last.keys) || []).join(', ') + ']');
+    const round = matchingCheckpointRounds(mvh, key)[0];
+    assertMinorityRound(round.pending);
+    await assertNoCheckpointForWindow(mvh);
+    for (let i = 0; i < mvh.hubs.length; i++) {
+        const rows = await checkpointRows(mvh.hubs[i]);
+        assert.strictEqual(rows.length, 0,
+            'hub ' + i + ' finalized a checkpoint a STAKE minority must never carry (got ' + rows.length + ' rows)');
+    }
+    assert.strictEqual(mvh.hubs[round.hubIndex].stateCheckpoints.pending.get(round.pending.id), round.pending,
+        'the observed minority round must remain pending after the observation window');
+    assert.strictEqual(round.pending.done, false, 'the observed minority round must remain unfinished');
+}
+
+function describeMinorityCheckpoint() {
+    const state = {};
     describe('a stake-minority (count-majority) of live hubs cannot finalize a checkpoint', function () {
-        let db, mvh, seed;
-
         before(async function () {
-            db = await startDisposableHubDb();
-            if (!db) { console.log('Skipping A5 (negative): no env DB and Docker unavailable'); this.skip(); }
-            // 3 live small hubs; a 4th WHALE source is in the snapshot but offline.
-            mvh = new MultiValidatorHub({ count: 3, basePort: 33200, startCrossChain: true, startAttestation: false });
-            await mvh.start();
-            await waitForMesh(mvh, { timeoutMs: PEER_WAIT_MS });
-            const ids = mvh.identities;
-            seed = seedWeightSnapshot(mvh, {
-                blockIndex: BLOCK_INDEX,
-                validators: [
-                    { pubkey: ids[0].pubkeyHex, source: 'sA',    weight: '1000' },
-                    { pubkey: ids[1].pubkeyHex, source: 'sB',    weight: '1000' },
-                    { pubkey: ids[2].pubkeyHex, source: 'sC',    weight: '1000' },
-                    { pubkey: 'ff'.repeat(32),  source: 'whale', weight: '7000' },   // offline
-                ],
-            });
-            wireCheckpointEngine(mvh);
-            // S = 10000; the 3 live hubs hold 3000.
+            await startMinorityFixture(state, this);
         });
-
         after(async function () {
-            if (seed) seed.restore();
-            if (mvh) { await mvh.stop(); await mvh.dropDatabases(); }
-            if (db)  { await db.stop(); }
+            await stopMinorityFixture(state);
         });
-
         it('the 3 live signers are a stake minority: no checkpoint is stored on any hub', async function () {
-            await tickAll(mvh);
-            for (let i = 0; i < mvh.hubs.length; i++) {
-                const rows = await checkpointRows(mvh.hubs[i]);
-                assert.strictEqual(rows.length, 0,
-                    'hub ' + i + ' finalized a checkpoint a STAKE minority must never carry (got ' + rows.length + ' rows)');
-            }
+            await assertMinorityCannotFinalize(state.mvh);
         });
     });
+}
 
+describe('MultiValidatorHub: STAKE_WEIGHTED_QUORUM oracle_publish checkpoint (WI-1 Suite A5, L2)', function () {
+    this.timeout(240_000);
+    describeMinorityCheckpoint();
 });
 
 // Run the split parts in this suite's lane; the stubbed lane ignores their directory.

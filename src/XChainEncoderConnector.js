@@ -81,7 +81,7 @@ class XChainEncoderConnector {
             // refusal in the log so a refused key is not read as a dead encoder.
             const refusal = serviceRefusal(err)
             if (refusal) logger.warn('Encoder ' + this.url + ' refused ping: ' + refusal)
-            else logger.info(err)
+            else logger.info('Encoder ' + this.url + ' ping failed: ' + transportDetail(err))
             return false
         }
 
@@ -157,7 +157,7 @@ class XChainEncoderConnector {
         try{
             response = await axios.post(this.url, dataToSend, this.reqConfig)
         } catch (err){
-            logger.info(err)
+            logger.info('Encoder ' + this.url + ' create_tx failed: ' + transportDetail(err))
             throw new Error('Error trying to create a tx with the encoder module: ' + transportDetail(err));
         }
 

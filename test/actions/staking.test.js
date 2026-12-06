@@ -14,10 +14,12 @@ const cryptoHelper = require('../helpers/core/cryptoHelper')
 const stakeHelper = require('../helpers/stakeHelper')
 const gasHelper = require('../helpers/gasHelper')
 const transactionHelper = require('../helpers/core/transactionHelper')
+const keyProof = require('../helpers/keyProof')
 
 
 let stakerAddr = null
 let signingPubkey = null
+let signingPrivateKey = null
 
 async function setupStaking () {
     // STAKE/UNSTAKE/DELEGATE are BTC-only by protocol design. The indexer
@@ -36,14 +38,15 @@ async function setupStaking () {
     await gasHelper.ensureGasBalance(stakerAddr, '3000')
 
     // Generate an Ed25519 signing keypair (64 hex chars = 32 byte pubkey)
-    const { publicKey } = crypto.generateKeyPairSync('ed25519')
-    const spkiDer = publicKey.export({ format: 'der', type: 'spki' })
-    signingPubkey = spkiDer.subarray(12).toString('hex') // Strip 12-byte SPKI prefix
+    const signingKey = keyProof.generateSigningKey()
+    signingPubkey = signingKey.signingPubkey
+    signingPrivateKey = signingKey.privateKey
 }
 
 function createStakeTests () {
 it('should stake XCHAIN and create a valid stake record', async function () {
-    const result = await stakeHelper.sendStakeV1(stakerAddr, '1000.00000000', signingPubkey)
+    const result = await stakeHelper.sendStakeV1(stakerAddr, '1000.00000000', signingPubkey,
+        signingPrivateKey)
     assert(result.stake, 'Stake record should exist in DB')
     assert.strictEqual(result.stake.status, 'valid', 'Stake status should be valid')
     assert.strictEqual(parseInt(result.stake.version), 1, 'Version should be 1 (new stake)')
@@ -61,7 +64,10 @@ it('should reject a second v1 stake reusing the same pubkey', async function () 
     // stake-teardown-ok: rejected for pubkey reuse, so it adds no stake and
     // joins no capability set; the pubkey's stake was booked by the
     // sendStakeV1 above that created it.
-    const msg = "STAKE|1|500.00000000|" + signingPubkey
+    const msg = keyProof.buildKeyClaimWire({
+        action: keyProof.STAKE, version: 1, source: stakerAddr.address, signingPubkey,
+        signingPrivateKey, wireFields: ['500.00000000', signingPubkey],
+    })
     const txHash = await transactionHelper.createAndSendTransaction(stakerAddr, msg)
     const row = await stakeHelper.waitForAnyStake({
         source:        stakerAddr.address,

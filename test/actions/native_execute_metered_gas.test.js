@@ -23,9 +23,12 @@
 
 'use strict'
 
+delete process.env.E2E_GAS_BOOTSTRAP
+
 const assert = require('assert')
 const cryptoHelper = require('../helpers/core/cryptoHelper')
 const transactionHelper = require('../helpers/core/transactionHelper')
+const gasHelper = require('../helpers/gasHelper')
 const vmHelper = require('../helpers/vmHelper')
 const nativeFeeHelper = require('../helpers/nativeFeeHelper')
 const addressHelper = require('../helpers/addressHelper')
@@ -81,6 +84,38 @@ let contractIndex = null
 let feeDestination = null
 let baseFeeSats = null
 let quotedHeavyFee = null
+let bootstrapBridge = null
+
+if (COIN_CODE !== 'BTC') {
+    const bridgeGasIn = gasHelper.bridgeGasIn
+    gasHelper.bridgeGasIn = async function (addressInfo, amount) {
+        const destinationDatabase = indexerDatabase
+        const waitForCredit = destinationDatabase.waitForCredit
+        let creditWait = null
+
+        destinationDatabase.waitForCredit = async function (query, timeMax) {
+            const startedAt = Date.now()
+            const credit = await waitForCredit.call(this, query, timeMax)
+            creditWait = { query, timeMax, elapsedMs: Date.now() - startedAt }
+            return credit
+        }
+
+        try {
+            const credit = await bridgeGasIn.call(this, addressInfo, amount)
+            bootstrapBridge = {
+                destinationCoin: COIN_CODE,
+                destinationAddress: addressInfo.address,
+                amount: String(amount),
+                credit,
+                creditWait
+            }
+            return credit
+        } finally {
+            destinationDatabase.waitForCredit = waitForCredit
+            gasHelper.bridgeGasIn = bridgeGasIn
+        }
+    }
+}
 
 async function q(sql, args) {
     const conn = await indexerDatabase.getConnection()
@@ -112,14 +147,29 @@ function executeWire(method, params) {
     return ['EXECUTE', '0', contractIndex, method].concat(params || []).join('|')
 }
 
-async function quoteExecute(wire) {
+function quoteParams(wire) {
     const fields = wire.split('|')
-    const quote = await indexerConnector.call('feequote', {
+    return {
         action: fields.shift(),
         params: fields,
         source: caller.address
-    })
-    assert(!quote.error, 'EXECUTE feequote must not error: ' + JSON.stringify(quote))
+    }
+}
+
+async function assertPublicExecuteRefused(wire) {
+    const quote = await indexerConnector.callPublicResult('feequote', quoteParams(wire))
+    assert.strictEqual(quote.supported, false)
+    assert.strictEqual(quote.denied, true)
+    assert.strictEqual(quote.valid, false)
+    assert.match(String(quote.error || ''), /feequoteexact/,
+        'the public refusal must name the authenticated exact quote')
+    assert.strictEqual(Object.prototype.hasOwnProperty.call(quote, 'requiredFeeSats'), false,
+        'the public refusal must not return a fee amount')
+}
+
+async function quoteExecute(wire) {
+    const quote = await indexerConnector.callExactFeeQuote(quoteParams(wire))
+    assert(!quote.error, 'EXECUTE feequoteexact must not error: ' + JSON.stringify(quote))
     assert.strictEqual(quote.valid, true,
         'the dry-run-backed EXECUTE quote must validate the call')
     assert.strictEqual(quote.validated, true,
@@ -147,6 +197,7 @@ async function quoteExecute(wire) {
 async function sendWithNativeFee(wire, feeSats) {
     return transactionHelper.createAndSendTransaction(
         caller,
+        // stake-teardown-ok: Broadcast only an EXECUTE wire from this helper.
         wire,
         null,
         [{ address: feeDestination, value: feeSats }],
@@ -194,10 +245,12 @@ async function setUp(suite) {
     const armedAt = process.env[ARMING_ENV]
     if (armedAt === undefined || armedAt === '') {
         console.log('Skipping native EXECUTE metered gas: ' + ARMING_ENV +
-            ' is absent from the test process and must also be set on the indexer process')
+            ' is not armed on this stack')
         suite.skip()
         return
     }
+    assert(armedAt !== undefined && armedAt !== '', ARMING_ENV +
+        ' must arm both the test process and the indexer process for this live rail')
     assert.match(armedAt, /^\d+$/, ARMING_ENV + ' must be a non-negative block height')
     assert(['LTC', 'DOGE'].includes(COIN_CODE),
         'native EXECUTE metering is a live LTC/DOGE rail, got ' + COIN_CODE)
@@ -217,6 +270,7 @@ async function setUp(suite) {
 
     await seedDustSafePrices()
 
+    await assertPublicExecuteRefused(executeWire('ping', []))
     const cheapQuote = await quoteExecute(executeWire('ping', []))
     assert.strictEqual(Number(cheapQuote.gasCost), EXECUTE_BASE_GAS,
         'the cheap call must quote only VM_EXECUTE_BASE')
@@ -237,6 +291,23 @@ describe('Native EXECUTE metered gas (live stack)', function () {
     before(async function () { await setUp(this) })
     after(async function () {
         if (contractIndex !== null) await clearSuitePrices()
+    })
+
+    it('bootstraps fresh off-BTC GAS from BTC within the relay window', function () {
+        assert(bootstrapBridge, 'initial_check bootstrapGas must call bridgeGasIn on a fresh ' +
+            COIN_CODE + ' indexer')
+        assert.strictEqual(bootstrapBridge.destinationCoin, COIN_CODE)
+        assert(bootstrapBridge.credit, 'the BTC bridge-in must return its destination credit')
+        assert(bootstrapBridge.creditWait, 'the BTC bridge-in must wait for its destination credit')
+        assert.strictEqual(bootstrapBridge.creditWait.query.address,
+            bootstrapBridge.destinationAddress)
+        assert.strictEqual(bootstrapBridge.creditWait.query.tick, 'XCHAIN')
+        assert.strictEqual(String(bootstrapBridge.creditWait.query.amount), bootstrapBridge.amount)
+        assert.strictEqual(Number(bootstrapBridge.credit.amount), Number(bootstrapBridge.amount))
+        assert.strictEqual(bootstrapBridge.creditWait.timeMax,
+            gasHelper.bridgeCreditWaitMs(COIN_CODE))
+        assert(bootstrapBridge.creditWait.elapsedMs <= bootstrapBridge.creditWait.timeMax,
+            'the bridged GAS credit must land within the relay-margin wait budget')
     })
 
     it('accepts a heavy call paid at its exact quote and bills within the paid gas budget', async function () {

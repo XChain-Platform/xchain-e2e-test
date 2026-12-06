@@ -28,9 +28,9 @@
 // pubkeys' membership only; the shared regtest chain may carry other stakes.
 
 const assert = require('assert')
-const crypto = require('crypto')
 const cryptoHelper = require('../helpers/core/cryptoHelper')
 const stakeHelper = require('../helpers/stakeHelper')
+const keyProof = require('../helpers/keyProof')
 const gasHelper = require('../helpers/gasHelper')
 const transactionHelper = require('../helpers/core/transactionHelper')
 
@@ -46,13 +46,10 @@ let otherAddr = null   // independent staker (K3) for the collision legs
 let K1 = null          // ownerAddr's original stake signing key
 let K2 = null          // ownerAddr's delegated signing key
 let K3 = null          // otherAddr's stake signing key
+let K1Private = null
+let K2Private = null
+let K3Private = null
 let rotationSetup = null
-
-function newPubkey() {
-    const { publicKey } = crypto.generateKeyPairSync('ed25519')
-    // Strip the 12-byte SPKI prefix → 32-byte raw Ed25519 pubkey (64 hex)
-    return publicKey.export({ format: 'der', type: 'spki' }).subarray(12).toString('hex')
-}
 
 // The effective signer set for CAPABILITY at the indexer's latest block.
 async function effectivePubkeys() {
@@ -91,9 +88,15 @@ async function prepareRotation() {
         await gasHelper.ensureGasBalance(ownerAddr, '3000')
         await gasHelper.ensureGasBalance(otherAddr, '2000')
 
-        K1 = newPubkey()
-        K2 = newPubkey()
-        K3 = newPubkey()
+        const key1 = keyProof.generateSigningKey()
+        const key2 = keyProof.generateSigningKey()
+        const key3 = keyProof.generateSigningKey()
+        K1 = key1.signingPubkey
+        K2 = key2.signingPubkey
+        K3 = key3.signingPubkey
+        K1Private = key1.privateKey
+        K2Private = key2.privateKey
+        K3Private = key3.privateKey
     })()
     await rotationSetup
 }
@@ -102,7 +105,7 @@ describe('DELEGATE rotation: additive effective signer set (F8) + collision guar
     before(prepareRotation)
 
     it('STAKE v1 puts the stake key in the effective signer set', async function () {
-        const result = await stakeHelper.sendStakeV1(ownerAddr, STAKE_AMOUNT, K1)
+        const result = await stakeHelper.sendStakeV1(ownerAddr, STAKE_AMOUNT, K1, K1Private)
         assert(result.stake, 'stake record should exist')
         assert.strictEqual(result.stake.status, 'valid')
 
@@ -112,7 +115,7 @@ describe('DELEGATE rotation: additive effective signer set (F8) + collision guar
     })
 
     it('DELEGATE v0 ADDS the delegated key; the original stake key remains effective (additive-until-revoked)', async function () {
-        const result = await stakeHelper.sendDelegateV0(ownerAddr, K2)
+        const result = await stakeHelper.sendDelegateV0(ownerAddr, K2, K2Private)
         assert(result.delegation, 'delegation record should exist')
         assert.strictEqual(result.delegation.status, 'valid')
 
@@ -140,12 +143,12 @@ describe('DELEGATE rotation: additive effective signer set (F8) + collision guar
 
     it('a second source cannot delegate an already-delegated pubkey (F9)', async function () {
         // otherAddr needs its own active stake before it may DELEGATE at all.
-        const staked = await stakeHelper.sendStakeV1(otherAddr, STAKE_AMOUNT, K3)
+        const staked = await stakeHelper.sendStakeV1(otherAddr, STAKE_AMOUNT, K3, K3Private)
         assert(staked.stake, 'otherAddr stake record should exist')
         assert.strictEqual(staked.stake.status, 'valid')
         await syncPast(staked.stake.activation_block)
 
-        const result = await stakeHelper.sendDelegateInvalid(otherAddr, 0, K2)
+        const result = await stakeHelper.sendDelegateInvalid(otherAddr, 0, K2, K2Private)
         assert(result.delegation, 'rejected delegation row should still be recorded')
         assert.notStrictEqual(result.delegation.status, 'valid',
             'double-delegation should be rejected; got status=' + result.delegation.status)
@@ -159,7 +162,10 @@ describe('DELEGATE rotation: additive effective signer set (F8) + collision guar
     it('STAKE v1 rejects a pubkey currently held by an active delegation (mirror collision)', async function () {
         // stake-teardown-ok: rejected as "already delegated", so K2 never gains a
         // stake of its own and no capability set grows by it.
-        const msg = "STAKE|1|" + STAKE_AMOUNT + "|" + K2
+        const msg = keyProof.buildKeyClaimWire({
+            action: keyProof.STAKE, version: 1, source: ownerAddr.address, signingPubkey: K2,
+            signingPrivateKey: K2Private, wireFields: [STAKE_AMOUNT, K2],
+        })
         const txHash = await transactionHelper.createAndSendTransaction(ownerAddr, msg)
         const row = await stakeHelper.waitForAnyStake({
             source:        ownerAddr.address,
@@ -253,7 +259,7 @@ describe('DELEGATE rotation: additive effective signer set (F8) + collision guar
 
         // The pubkey is freed (getDelegationByPubkey is deactivation-gated),
         // so a different staker can now claim it.
-        const redelegate = await stakeHelper.sendDelegateV0(otherAddr, K2)
+        const redelegate = await stakeHelper.sendDelegateV0(otherAddr, K2, K2Private)
         assert(redelegate.delegation, 're-delegation record should exist')
         assert.strictEqual(redelegate.delegation.status, 'valid',
             'a revoked pubkey should be re-delegatable; got status=' + redelegate.delegation.status)

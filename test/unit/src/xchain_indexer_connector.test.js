@@ -103,6 +103,33 @@ function registerCallRefusalTests(ctx) {
     });
 }
 
+function registerApiKeyTests(ctx) {
+    it('sends the configured API key to feequoteexact', async function () {
+        ctx.connector = new XChainIndexerConnector(URL, PORT, 'suite-indexer-key');
+        ctx.post.resolves({ data: { result: { supported: true } } });
+
+        await ctx.connector.callExactFeeQuote({ action: 'EXECUTE' });
+
+        assert.deepStrictEqual(ctx.post.firstCall.args[2], {
+            headers: { 'x-api-key': 'suite-indexer-key' }
+        });
+    });
+
+    it('returns the public refusal without sending the configured API key', async function () {
+        ctx.connector = new XChainIndexerConnector(URL, PORT, 'suite-indexer-key');
+        const refusalResult = {
+            supported: false, denied: true, valid: false,
+            error: 'use the authenticated feequoteexact'
+        };
+        ctx.post.resolves({ data: { result: refusalResult } });
+
+        const result = await ctx.connector.callPublicResult('feequote', { action: 'EXECUTE' });
+
+        assert.deepStrictEqual(result, refusalResult);
+        assert.deepStrictEqual(ctx.post.firstCall.args[2], {});
+    });
+}
+
 function registerProbeRefusalTests(ctx) {
     it('health() keeps its null sentinel so waitForIndexedBlock can ride out a refusal', async function () {
         const warn = sinon.stub(console, 'warn');
@@ -175,6 +202,8 @@ describe('XChainIndexerConnector', function () {
     describe('constructor', function () { registerConstructorTests(ctx); });
 
     describe('ping', function () { registerPingTests(ctx); });
+
+    describe('API-key selection', function () { registerApiKeyTests(ctx); });
 
     // A gated method is refused with a non-2xx status whose body is still a
     // JSON-RPC error envelope, and axios rejects it. call() must tell that apart

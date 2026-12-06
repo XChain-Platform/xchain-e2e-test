@@ -360,7 +360,7 @@ async function stakeBootstrapIdentity(identity, index, stake, address) {
     const send = bootstrapStakeSend.then(async () => {
         await fixture.clearWedgeBefore('stake for policy-rail-quorum-' + index);
         return mineBootstrapWork(() =>
-            stakeHelper.sendStakeV1(address, String(stake), identity.pubkeyHex));
+            stakeHelper.sendStakeV1(address, String(stake), identity.pubkeyHex, identity.seedHex));
     });
     bootstrapStakeSend = send.catch(() => {});
     const result = await send;

@@ -159,6 +159,22 @@ describe('seed-escrow-state helpers', function () {
     registerEscrowGateNegativeCases();
 });
 
+function withEscrowGateFixture(fixture, callback) {
+    const source = escrowLeafGate('BTC', 'regtest').source;
+    assert.ok(source, 'the real gate module must resolve before installing a fixture');
+    const cacheEntry = require.cache[require.resolve(source)];
+    const original = cacheEntry.exports;
+    cacheEntry.exports = {
+        ESCROW_LOCKED_LEAF_ACTIVATION: fixture.armed,
+        ESCROW_LOCKED_LEAF_SHADOW: fixture.shadow,
+    };
+    try {
+        return callback();
+    } finally {
+        cacheEntry.exports = original;
+    }
+}
+
 function registerEscrowGateArmingCases() {
     describe('escrowLeafGate', function () {
         it('reports BTC:regtest as armed at the height the indexer actually carries', function () {
@@ -179,12 +195,14 @@ function registerEscrowGateArmingCases() {
             }
         });
 
-        it('leaves mainnet shadow-only, so a shadow still never reads as an arming', function () {
-            // The half that must not drift, re-scoped to the network that still
-            // carries shadow-only state: a shadow commits nothing, so
-            // locked-balance proofs stay refused on mainnet.
-            const g = escrowLeafGate('BTC', 'mainnet');
-            assert.strictEqual(g.armed, null, 'a shadow window must never read as an arming');
+        it('reports every mainnet chain as armed at the height the indexer actually carries', function () {
+            const expected = { BTC: 962500, LTC: 3160000, DOGE: 6335000 };
+            for (const [coin, height] of Object.entries(expected)) {
+                const g = escrowLeafGate(coin, 'mainnet');
+                assert.strictEqual(g.resolved, true, coin + ': the activation module must be resolvable from bin/');
+                assert.strictEqual(g.armed, height, coin + ':mainnet arming height');
+                assert.strictEqual(g.shadow, null, coin + ':mainnet is not shadowing');
+            }
         });
     });
 }
@@ -235,11 +253,13 @@ function registerEscrowGateNegativeCases() {
             // the one that triggers the "the journal will stay EMPTY" NOTE, so if
             // identity were only reported alongside a positive height the one
             // reading that mattered would go unidentified.
-            const g = escrowLeafGate('BTC', 'mainnet');
-            assert.strictEqual(g.armed, null);
-            assert.strictEqual(g.shadow, null);
-            assert.ok(g.source, 'identity is reported for a negative answer too');
-            assert.match(g.sha256 || '', /^[0-9a-f]{64}$/);
+            withEscrowGateFixture({ armed: {}, shadow: {} }, function () {
+                const g = escrowLeafGate('FIXTURE', 'unarmed');
+                assert.strictEqual(g.armed, null);
+                assert.strictEqual(g.shadow, null);
+                assert.ok(g.source, 'identity is reported for a negative answer too');
+                assert.match(g.sha256 || '', /^[0-9a-f]{64}$/);
+            });
         });
 
         it('reports no source when nothing could be resolved, rather than a path it did not read', function () {
@@ -257,9 +277,11 @@ function registerEscrowGateNegativeCases() {
             // null means "the module answered, and this chain is not armed".
             // resolved:false means "nobody could read the gate". Collapsing the
             // two would let a broken require read as a deliberate policy.
-            const g = escrowLeafGate('BTC', 'mainnet');
-            assert.strictEqual(g.resolved, true);
-            assert.strictEqual(g.armed, null);
+            withEscrowGateFixture({ armed: {}, shadow: {} }, function () {
+                const g = escrowLeafGate('FIXTURE', 'unarmed');
+                assert.strictEqual(g.resolved, true);
+                assert.strictEqual(g.armed, null);
+            });
         });
     });
 }

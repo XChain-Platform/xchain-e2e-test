@@ -11,6 +11,7 @@
 const transactionHelper = require('./core/transactionHelper')
 const stakeTeardown = require('./stakeTeardown')
 const requireRow = require('./requireRow')
+const keyProof = require('./keyProof')
 require('./anchorArmHeight')
 
 // Blocks to mine after a STAKE before that stake can be SELECTED into an
@@ -83,7 +84,9 @@ async function broadcastBooked(addressInfo, msg, bookStake){
     let booking = null
     const book = () => booking || (booking = bookStake())
     const txHash = await transactionHelper.createAndSendTransaction(
-        addressInfo, msg, null, [], null, null, false, { onBroadcast: book })
+        addressInfo,
+        // stake-teardown-ok: Book this STAKE through the broadcast callback.
+        msg, null, [], null, null, false, { onBroadcast: book })
     return { txHash, booking: book() }
 }
 
@@ -109,9 +112,12 @@ module.exports = {
     waitForAnyDelegation,
     waitForAnyRewardClaim,
     // STAKE v1: create a new stake (capability model: capabilities auto-qualify by amount).
-    async sendStakeV1(addressInfo, amount, signingPubkey){
+    async sendStakeV1(addressInfo, amount, signingPubkey, signingPrivateKey){
         const address = addressInfo["address"]
-        const msg = "STAKE|1|" + amount + "|" + signingPubkey
+        const msg = keyProof.buildKeyClaimWire({
+            action: keyProof.STAKE, version: 1, source: address, signingPubkey, signingPrivateKey,
+            wireFields: [amount, signingPubkey],
+        })
 
         console.log("Creating and sending STAKE V1 tx...")
         // The broadcast stake can become a REAL member of the venue's capability
@@ -182,9 +188,12 @@ module.exports = {
         return { txHash, unstake: unstakeRow }
     },
 
-    async sendDelegateV0(addressInfo, newSigningPubkey){
+    async sendDelegateV0(addressInfo, newSigningPubkey, newSigningPrivateKey){
         const address = addressInfo["address"]
-        const msg = "DELEGATE|0|" + newSigningPubkey
+        const msg = keyProof.buildKeyClaimWire({
+            action: 'DELEGATE', version: 0, source: address, signingPubkey: newSigningPubkey,
+            signingPrivateKey: newSigningPrivateKey, wireFields: [newSigningPubkey],
+        })
 
         console.log("Creating and sending DELEGATE V0 tx...")
         const txHash = await transactionHelper.createAndSendTransaction(addressInfo, msg)
@@ -266,9 +275,13 @@ module.exports = {
     // row status-agnostically so the test can assert the reason. NOT usable for a
     // v2 revoke: under DEL-1 a refused revoke writes no row anywhere, so there is
     // nothing to poll for and the test must assert the no-op instead.
-    async sendDelegateInvalid(addressInfo, version, signingPubkey){
+    async sendDelegateInvalid(addressInfo, version, signingPubkey, signingPrivateKey){
         const address = addressInfo["address"]
-        const msg = "DELEGATE|" + version + "|" + signingPubkey
+        const claimsKey = String(version) === '0' || String(version) === '1'
+        const msg = claimsKey ? keyProof.buildKeyClaimWire({
+            action: 'DELEGATE', version, source: address, signingPubkey, signingPrivateKey,
+            wireFields: [signingPubkey],
+        }) : "DELEGATE|" + version + "|" + signingPubkey
 
         console.log("Creating and sending (expected-invalid) DELEGATE v" + version + " tx...")
         const txHash = await transactionHelper.createAndSendTransaction(addressInfo, msg)
@@ -323,9 +336,13 @@ module.exports = {
 
     // STAKE v3: contract-targeted stake (any tick). The contract must have been
     // deployed with cooldown_blocks + slash_destination set (DEPLOY v1+).
-    async sendStakeV3(addressInfo, amount, signingPubkey, contractIndex, tick){
+    async sendStakeV3(addressInfo, amount, signingPubkey, contractIndex, tick, signingPrivateKey){
         const address = addressInfo["address"]
-        const msg = "STAKE|3|" + amount + "|" + signingPubkey + "|" + contractIndex + "|" + tick
+        const msg = keyProof.buildKeyClaimWire({
+            action: keyProof.STAKE, version: 3, source: address, signingPubkey, signingPrivateKey,
+            targetContractIndex: contractIndex, tick,
+            wireFields: [amount, signingPubkey, contractIndex, tick],
+        })
 
         console.log("Creating and sending STAKE V3 tx...")
         const { txHash, booking } = await broadcastBooked(addressInfo, msg,
@@ -352,9 +369,14 @@ module.exports = {
     // carrying the rejection status (see xchain-indexer stake.js parseContractStake,
     // which calls createContractStake unconditionally). The transaction hash keeps
     // an older row for the same stake tuple from satisfying this broadcast's wait.
-    async sendStakeV3Invalid(addressInfo, amount, signingPubkey, contractIndex, tick, timeMax = 60000){
+    async sendStakeV3Invalid(addressInfo, amount, signingPubkey, contractIndex, tick,
+        signingPrivateKey, timeMax = 60000){
         const address = addressInfo["address"]
-        const msg = "STAKE|3|" + amount + "|" + signingPubkey + "|" + contractIndex + "|" + tick
+        const msg = keyProof.buildKeyClaimWire({
+            action: keyProof.STAKE, version: 3, source: address, signingPubkey, signingPrivateKey,
+            targetContractIndex: contractIndex, tick,
+            wireFields: [amount, signingPubkey, contractIndex, tick],
+        })
 
         console.log("Creating and sending (expected-invalid) STAKE V3 tx...")
         const { txHash, booking } = await broadcastBooked(addressInfo, msg,
@@ -408,9 +430,13 @@ module.exports = {
     },
 
     // DELEGATE v1: rotate signing key for a contract-targeted stake
-    async sendDelegateV1(addressInfo, newSigningPubkey, contractIndex, tick){
+    async sendDelegateV1(addressInfo, newSigningPubkey, contractIndex, tick, newSigningPrivateKey){
         const address = addressInfo["address"]
-        const msg = "DELEGATE|1|" + newSigningPubkey + "|" + contractIndex + "|" + tick
+        const msg = keyProof.buildKeyClaimWire({
+            action: 'DELEGATE', version: 1, source: address, signingPubkey: newSigningPubkey,
+            signingPrivateKey: newSigningPrivateKey, targetContractIndex: contractIndex, tick,
+            wireFields: [newSigningPubkey, contractIndex, tick],
+        })
 
         console.log("Creating and sending DELEGATE V1 tx...")
         const txHash = await transactionHelper.createAndSendTransaction(addressInfo, msg)

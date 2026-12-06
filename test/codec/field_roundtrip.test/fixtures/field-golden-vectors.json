@@ -400,23 +400,25 @@
   {
     "action": "DELEGATE",
     "version": 0,
-    "format": "VERSION|NEW_SIGNING_PUBKEY",
-    "string": "DELEGATE|0|02abababababababababababababababababababababababababababababababab",
+    "format": "VERSION|NEW_SIGNING_PUBKEY|KEY_PROOF",
+    "string": "DELEGATE|0|02abababababababababababababababababababababababababababababababab|VD5FSBE",
     "fields": {
       "VERSION": "0",
-      "NEW_SIGNING_PUBKEY": "02abababababababababababababababababababababababababababababababab"
+      "NEW_SIGNING_PUBKEY": "02abababababababababababababababababababababababababababababababab",
+      "KEY_PROOF": "VD5FSBE"
     }
   },
   {
     "action": "DELEGATE",
     "version": 1,
-    "format": "VERSION|NEW_SIGNING_PUBKEY|TARGET_CONTRACT_INDEX|TICK",
-    "string": "DELEGATE|1|02abababababababababababababababababababababababababababababababab|4761388|FLDTOK",
+    "format": "VERSION|NEW_SIGNING_PUBKEY|TARGET_CONTRACT_INDEX|TICK|KEY_PROOF",
+    "string": "DELEGATE|1|02abababababababababababababababababababababababababababababababab|4761388|FLDTOK|V9IG3LB",
     "fields": {
       "VERSION": "1",
       "NEW_SIGNING_PUBKEY": "02abababababababababababababababababababababababababababababababab",
       "TARGET_CONTRACT_INDEX": "4761388",
-      "TICK": "FLDTOK"
+      "TICK": "FLDTOK",
+      "KEY_PROOF": "V9IG3LB"
     }
   },
   {
@@ -1106,12 +1108,13 @@
   {
     "action": "STAKE",
     "version": 1,
-    "format": "VERSION|AMOUNT|SIGNING_PUBKEY",
-    "string": "STAKE|1|1.234567890123456789|02abababababababababababababababababababababababababababababababab",
+    "format": "VERSION|AMOUNT|SIGNING_PUBKEY|KEY_PROOF",
+    "string": "STAKE|1|1.234567890123456789|02abababababababababababababababababababababababababababababababab|V3KW1VK",
     "fields": {
       "VERSION": "1",
       "AMOUNT": "1.234567890123456789",
-      "SIGNING_PUBKEY": "02abababababababababababababababababababababababababababababababab"
+      "SIGNING_PUBKEY": "02abababababababababababababababababababababababababababababababab",
+      "KEY_PROOF": "V3KW1VK"
     }
   },
   {
@@ -1128,14 +1131,15 @@
   {
     "action": "STAKE",
     "version": 3,
-    "format": "VERSION|AMOUNT|SIGNING_PUBKEY|TARGET_CONTRACT_INDEX|TICK",
-    "string": "STAKE|3|0|02abababababababababababababababababababababababababababababababab|4761388|A1B2C3",
+    "format": "VERSION|AMOUNT|SIGNING_PUBKEY|TARGET_CONTRACT_INDEX|TICK|KEY_PROOF",
+    "string": "STAKE|3|0|02abababababababababababababababababababababababababababababababab|4761388|A1B2C3|V9FMRYG",
     "fields": {
       "VERSION": "3",
       "AMOUNT": "0",
       "SIGNING_PUBKEY": "02abababababababababababababababababababababababababababababababab",
       "TARGET_CONTRACT_INDEX": "4761388",
-      "TICK": "A1B2C3"
+      "TICK": "A1B2C3",
+      "KEY_PROOF": "V9FMRYG"
     }
   },
   {

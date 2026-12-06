@@ -46,7 +46,8 @@ async function probeHubVenue(suite) {
 // env because it is venue state, not repo state.
 async function restoreValidatorStake(suite) {
     const pubkey = process.env.XCHAIN_VALIDATOR_PUBKEY
-    if (!pubkey) suite.skip()
+    const signingSeed = process.env.XCHAIN_VALIDATOR_SIGNING_SEED
+    if (!pubkey || !signingSeed) { suite.skip(); return }
 
     // give-up-ok: an existence probe - empty means the stake is gone and
     // this venue op has work to do, which is the branch below.
@@ -63,7 +64,7 @@ async function restoreValidatorStake(suite) {
     // MAX_MINT caps a single MINT at 100000; mint once at the cap and
     // stake well above the price capability MIN_STAKE.
     await gasHelper.ensureGasBalance(staker, '100000')
-    const res = await stakeHelper.sendStakeV1(staker, '50000', pubkey)
+    const res = await stakeHelper.sendStakeV1(staker, '50000', pubkey, signingSeed)
     assert(res.stake, 'validator stake should be re-created on the fresh chain')
 }
 

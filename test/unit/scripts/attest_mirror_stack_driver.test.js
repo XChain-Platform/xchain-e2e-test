@@ -15,10 +15,49 @@ const fs = require('fs')
 const os = require('os')
 const path = require('path')
 const { spawnSync } = require('child_process')
+const nodeTest = require('node:test')
+
+const describe = global.describe || nodeTest.describe
+const it = global.it || nodeTest.it
 
 const ROOT = path.resolve(__dirname, '..', '..', '..')
 const DRIVER = path.join(ROOT, 'bin', 'attest-mirror-stack-driver.sh')
 const BF6 = 'test/attestMirror/barrier_family/bf6_producer_follower_parity.test.js'
+const ALLOWED_PORT_ALIASES = new Set([
+    ['NODE_HOST_PORT', 'BTC_NODE_HOST_PORT'],
+    ['TRACKER_HOST_PORT', 'BTC_TRACKER_HOST_PORT'],
+    ['DECODER_HOST_PORT', 'BTC_DECODER_HOST_PORT'],
+    ['ENCODER_HOST_PORT', 'BTC_ENCODER_HOST_PORT'],
+    ['INDEXER_HOST_PORT', 'BTC_INDEXER_HOST_PORT'],
+    ['MINER_HOST_PORT', 'BTC_MINER_HOST_PORT'],
+    ['HUB_HOST_PORT', 'HUB_A_HOST_PORT'],
+].map(names => names.sort().join('|')))
+
+function collectHubFailoverPorts (text) {
+    const start = text.indexOf('setup_hub_failover() {')
+    assert.notStrictEqual(start, -1, 'setup_hub_failover is missing')
+    const end = text.indexOf('\ncase "$phase" in', start)
+    const body = text.slice(start, end === -1 ? text.length : end)
+    const ports = Array.from(body.matchAll(
+        /"([A-Z][A-Z0-9_]*_HOST_PORT)=(?:\$\{base\}|\$\(\(base(?: \+ (\d+))?\)\))"/g),
+        match => ({ name: match[1], offset: Number(match[2] || 0) }))
+    assert.ok(ports.length > 0, 'setup_hub_failover contains no base-offset host ports')
+    return ports
+}
+
+function assertUniqueHubFailoverPorts (text) {
+    const namesByOffset = new Map()
+    for (const port of collectHubFailoverPorts(text)) {
+        const names = namesByOffset.get(port.offset) || []
+        names.push(port.name)
+        namesByOffset.set(port.offset, names)
+    }
+    for (const [offset, names] of namesByOffset) {
+        const alias = names.length === 2 && ALLOWED_PORT_ALIASES.has(names.slice().sort().join('|'))
+        if (names.length === 1 || alias) continue
+        throw new Error(`offset +${offset} is shared by ${names.join(' and ')}`)
+    }
+}
 
 function writeExecutable (file, contents) {
     fs.writeFileSync(file, contents)
@@ -207,9 +246,44 @@ function registerSeedAndPathTests () {
     })
 }
 
+function registerHubFailoverPortTests () {
+    const driver = fs.readFileSync(DRIVER, 'utf8')
+
+    it('assigns every hub-failover service a unique host-port offset', function () {
+        assert.doesNotThrow(() => assertUniqueHubFailoverPorts(driver))
+    })
+
+    it('reports both host-port names and their shared offset', function () {
+        const fixture = `setup_hub_failover() {
+"EXPLORER_HTTP_HOST_PORT=$((base + 7))"
+"BTC_CONTROL_INDEXER_HOST_PORT=$((base + 7))"
+}`
+        assert.throws(() => assertUniqueHubFailoverPorts(fixture), error =>
+            error.message.includes('EXPLORER_HTTP_HOST_PORT') &&
+            error.message.includes('BTC_CONTROL_INDEXER_HOST_PORT') &&
+            error.message.includes('+7'))
+    })
+
+    it('routes the BTC, LTC, and DOGE rehearsal explorer ports to the explorer service', function () {
+        const ports = new Map(collectHubFailoverPorts(driver).map(port => [port.name, port.offset]))
+        assert.strictEqual(ports.get('EXPLORER_HTTP_HOST_PORT'), 7)
+        assert.strictEqual(ports.get('LTC_EXPLORER_HTTP_HOST_PORT'), 14)
+        assert.strictEqual(ports.get('DOGE_EXPLORER_HTTP_HOST_PORT'), 20)
+        assert.notStrictEqual(ports.get('LTC_INDEXER_HOST_PORT'), 14)
+        assert.notStrictEqual(ports.get('DOGE_INDEXER_HOST_PORT'), 20)
+
+        const overrideStart = driver.indexOf('explorer_override=${stack_dir}/compose.explorer-ports.yml')
+        const overrideEnd = driver.indexOf('\n    set -- --env-file', overrideStart)
+        assert.ok(overrideStart >= 0 && overrideEnd > overrideStart, 'explorer port override is missing')
+        const override = driver.slice(overrideStart, overrideEnd)
+        assert.match(override, /'  explorer:'[\s\S]*LTC_EXPLORER_HTTP_HOST_PORT[\s\S]*DOGE_EXPLORER_HTTP_HOST_PORT/)
+    })
+}
+
 describe('attest-mirror concrete stack driver', function () {
     registerPhaseTests()
     registerVolumeSweepTests()
     registerLookupScopeTests()
     registerSeedAndPathTests()
+    registerHubFailoverPortTests()
 })

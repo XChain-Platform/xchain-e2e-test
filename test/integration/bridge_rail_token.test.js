@@ -12,14 +12,15 @@
  *
  **********************************************************************
  *
- * THE TOKEN BRIDGE ACCEPTANCE DRIVE: token AT1 to AT8, over the base drive's venue shape (a harness federation of the seated roster
+ * THE TOKEN BRIDGE ACCEPTANCE DRIVE: token AT1 to AT8, then TPB1 and TPB2 (an airdrop recipient's
+ * partial returns of a BTC-native and a DOGE-native token), over the base drive's venue shape (a harness federation of the seated roster
  * keys, a venue BTC clone, a venue DOGE indexer REPLAYED from genesis under this tree's
  * bridge code). AT9 is the gate run, the activation parity test and the genesis replay pin and is not a drive:
  * this file runs all three as child processes after the drive (see the AT9 section at its foot).
  *
  * ── ONE SUITE IN TWO PLACES ────────────────────────────────────────────────────────
  * This root holds the venue bring-up, the T0 precondition and the arming case; the legs
- * live in `bridge_rail_token.test/0*.test.js` and share the venue through
+ * live in `bridge_rail_token.test/NN_*.test.js` and share the venue through
  * `./bridge_rail_token.test/support`. ONE mocha run, root first, glob quoted, never
  * `--sort` (bridge_rail_base.test.js says why):
  *
@@ -50,7 +51,9 @@
  * an orphaned lock cannot be kept out): that legitimate second finalization is what
  * creates the BTC root on DOGE, and the leg asserts that creation too. AT1 then proves
  * the child row under an existing root, which is the shape every later token takes.
- * Otherwise the legs run in numbered order, AT8's cap and invariant halves last.
+ * Otherwise the legs run in numbered order, AT8's cap and invariant halves after AT7. The
+ * partial-return legs TPB1 (a BTC-native token home from DOGE) and TPB2 (a DOGE-native token
+ * home from BTC) run last, after every leg whose readings their extra locks and burns would move.
  *
  * ── WHAT THE REGTEST RAIL READS DIFFERENTLY FROM THE SPEC TEXT, MEASURED ──────────
  * `TOKEN_POLICY_INHERITANCE_ACTIVATION` is 0 on regtest (xchain-indexer
@@ -179,7 +182,7 @@ const NOT_DRIVABLE_ON_REGTEST = new Set([
     'token AT6 (R8): a ^id edit of a pre-flag three-character row applies',
 ]);
 // The part order the header documents, one label per part, consecutive repeats collapsed.
-const DRIVE_ORDER = ['T0', 'AT8', 'AT1', 'AT2', 'AT3', 'AT4', 'AT5', 'AT6', 'AT7', 'AT8'];
+const DRIVE_ORDER = ['T0', 'AT8', 'AT1', 'AT2', 'AT3', 'AT4', 'AT5', 'AT6', 'AT7', 'AT8', 'TPB1', 'TPB2'];
 // The child sees the host basics and nothing the drive carries: no federation secret, no
 // NODE_PATH, no pinned database, exactly as the workflow gives the gate a clean runner.
 const GATE_ENV_KEYS = ['HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL', 'TMPDIR', 'TERM',
@@ -407,7 +410,7 @@ describe('token AT9: the gates, and the dated acceptance record', function () {
         const { outer, tests } = driveTests(this.test.parent.parent);
         const labels = [];
         for (const suite of outer.suites) {
-            const m = /token (T0|AT\d)/.exec(suite.title);
+            const m = /token (T0|AT\d|TPB\d)/.exec(suite.title);
             assert.ok(m, 'a drive part carries no token AT label: ' + suite.title);
             if (labels[labels.length - 1] !== m[1]) labels.push(m[1]);
         }

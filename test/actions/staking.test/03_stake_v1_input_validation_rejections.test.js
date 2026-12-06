@@ -9,9 +9,9 @@
 // contact legal@dankest.llc.
 
 const assert = require('assert')
-const crypto = require('crypto')
 const cryptoHelper = require('../../helpers/core/cryptoHelper')
 const stakeHelper = require('../../helpers/stakeHelper')
+const keyProof = require('../../helpers/keyProof')
 const gasHelper = require('../../helpers/gasHelper')
 const transactionHelper = require('../../helpers/core/transactionHelper')
 
@@ -46,15 +46,14 @@ async function setupBadInputAddress () {
 
 // Fresh Ed25519 pubkey so no case can collide with an existing stake
 // and get rejected for the wrong reason ("already in use").
-function freshPubkey () {
-    const { publicKey } = crypto.generateKeyPairSync('ed25519')
-    return publicKey.export({ format: 'der', type: 'spki' })
-        .subarray(12).toString('hex')
-}
-
 async function rejectsZeroAmount () {
+    const signingKey = keyProof.generateSigningKey()
     // stake-teardown-ok: rejected on the greater-than-zero guard.
-    const msg = 'STAKE|1|0.00000000|' + freshPubkey()
+    const msg = keyProof.buildKeyClaimWire({
+        action: keyProof.STAKE, version: 1, source: badInputAddr.address,
+        signingPubkey: signingKey.signingPubkey, signingPrivateKey: signingKey.privateKey,
+        wireFields: ['0.00000000', signingKey.signingPubkey],
+    })
     const txHash = await transactionHelper.createAndSendTransaction(badInputAddr, msg)
     const row = await stakeHelper.waitForAnyStake({
         source: badInputAddr.address,
@@ -70,8 +69,13 @@ async function rejectsZeroAmount () {
 async function rejectsOverPrecisionAmount () {
     // 9 decimal places: past XCHAIN's 8dp, so the AMOUNT format
     // regex rejects it before any balance lookup.
+    const signingKey = keyProof.generateSigningKey()
     // stake-teardown-ok: rejected on the AMOUNT format guard.
-    const msg = 'STAKE|1|1000.123456789|' + freshPubkey()
+    const msg = keyProof.buildKeyClaimWire({
+        action: keyProof.STAKE, version: 1, source: badInputAddr.address,
+        signingPubkey: signingKey.signingPubkey, signingPrivateKey: signingKey.privateKey,
+        wireFields: ['1000.123456789', signingKey.signingPubkey],
+    })
     const txHash = await transactionHelper.createAndSendTransaction(badInputAddr, msg)
     const row = await stakeHelper.waitForAnyStake({
         source: badInputAddr.address,
@@ -89,7 +93,7 @@ async function rejectsMalformedPubkey () {
     // is not hex, so the Ed25519 pubkey pattern rejects it.
     const malformedPubkey = 'zz' + 'a'.repeat(62)
     // stake-teardown-ok: rejected on the SIGNING_PUBKEY format guard.
-    const msg = 'STAKE|1|1000.00000000|' + malformedPubkey
+    const msg = 'STAKE|1|1000.00000000|' + malformedPubkey + '|' + '00'.repeat(64)
     const txHash = await transactionHelper.createAndSendTransaction(badInputAddr, msg)
     const row = await stakeHelper.waitForAnyStake({
         source: badInputAddr.address,
@@ -111,8 +115,13 @@ async function rejectsInsufficientBalance () {
     )
     await gasHelper.ensureGasBalance(poorAddr, '10')
 
+    const signingKey = keyProof.generateSigningKey()
     // stake-teardown-ok: rejected for an insufficient XCHAIN balance.
-    const msg = 'STAKE|1|1000.00000000|' + freshPubkey()
+    const msg = keyProof.buildKeyClaimWire({
+        action: keyProof.STAKE, version: 1, source: poorAddr.address,
+        signingPubkey: signingKey.signingPubkey, signingPrivateKey: signingKey.privateKey,
+        wireFields: ['1000.00000000', signingKey.signingPubkey],
+    })
     const txHash = await transactionHelper.createAndSendTransaction(poorAddr, msg)
     const row = await stakeHelper.waitForAnyStake({
         source: poorAddr.address,

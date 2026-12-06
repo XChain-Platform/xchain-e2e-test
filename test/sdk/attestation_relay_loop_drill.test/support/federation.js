@@ -33,7 +33,8 @@ async function stakeAttestKeys(ctx) {
     for (let i = 0; i < ctx.responsibleValidators.length; i++) {
         const v = ctx.responsibleValidators[i];
         const src = ctx.attestStakeSources[i];
-        await stakeKeyFrom(rail, src, ATTESTATION_MIN_STAKE, v.pubkey, 'attestation stake ' + i);
+        await stakeKeyFrom(rail, src, ATTESTATION_MIN_STAKE, v.pubkey, v.privateKey,
+            'attestation stake ' + i);
         v.source = src.address;
         console.log('    [relay-loop] attestation key ' + v.pubkey.slice(0, 16) + '... staked from ' + src.address);
     }
@@ -63,7 +64,7 @@ async function stakeFederation(ctx) {
         // From here until the unstake two steps below, the drill holds the
         // cross_chain stake majority on this chain. Keep that window short.
         await stakeKeyFrom(ctx.homeRail, ctx.relayStakeSource, Number(ctx.relayStakeAmount).toFixed(8),
-            ctx.relaySigner.pubkey, 'cross_chain stake');
+            ctx.relaySigner.pubkey, ctx.relaySigner.privateKey, 'cross_chain stake');
         ctx.relaySigner.source = ctx.relayStakeSource.address;
         await resolveSnapshot(ctx);
     });

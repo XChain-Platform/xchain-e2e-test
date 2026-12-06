@@ -34,8 +34,7 @@
  * block 0 mis-decodes it (drill-clone-forward-venue-recipe). Node B therefore
  * inherits a consistent snapshot of node A's database and independently indexes
  * every block from there, which covers the whole bet lifecycle this drill
- * drives. Without that container the file SKIPS, loudly, rather than passing
- * vacuously.
+ * drives. An unset node B skips loudly; a named but unreachable node B fails.
  *
  * WHAT IS COMPARED, AND WHY THAT SET:
  *
@@ -112,38 +111,32 @@ const {
     jumpTo, waitFeedStatus, issueWagerToken, submitBet
 } = require('./helpers/betHelper');
 const {
-    state, haveConnectors, sleep, bQuery, tipOf, compareHashes, betClasses, waitNodeB,
+    state, haveConnectors, bQuery, tipOf, compareHashes, betClasses, waitNodeB,
     levelNodes, mirrorOracleTables
 } = require('./betParity.sdk.test/support/bet_parity_support');
+const { gateNodeB } = require('./betParity.sdk.test/support/node_b_gate');
 
 async function connectNodeB(context) {
     if (!haveConnectors()) context.skip();
     // Empty-competing-chain reorgs are a BTC/LTC mechanism; DOGE regtest's
     // fast-chain mining model differs, as the other reorg drills note.
     if (global.COIN_CODE === 'DOGE') context.skip();
-    if (!process.env.BET_PARITY_DB_NAME) {
-        console.log('BET_PARITY_DB_NAME unset: no second indexer node provisioned.');
-        console.log('Provision one on the venue host with bin/bet-parity-node.sh up, then re-run.');
-        context.skip();
-    }
+    const dbName = process.env.BET_PARITY_DB_NAME;
+    if (!dbName) return gateNodeB(context, { dbName });
+
+    const host = process.env.DATABASE_URL || '127.0.0.1';
+    const port = parseInt(process.env.BET_PARITY_DB_PORT || process.env.DATABASE_PORT || '3306');
 
     state.nodeB = new Database(
-        process.env.DATABASE_URL || '127.0.0.1',
-        parseInt(process.env.BET_PARITY_DB_PORT || process.env.DATABASE_PORT || '3306'),
-        process.env.BET_PARITY_DB_NAME,
+        host,
+        port,
+        dbName,
         process.env.BET_PARITY_DB_USER || process.env.INDEXER_DB_USER,
         process.env.BET_PARITY_DB_PASS || process.env.INDEXER_DB_PASS
     );
     // Bounded: the shared Database.getConnection RETRIES forever by design,
-    // so an unreachable node B would hang the suite instead of skipping it.
-    const reachable = await Promise.race([
-        state.nodeB.ping().catch(() => false),
-        sleep(20000).then(() => false)
-    ]);
-    if (!reachable) {
-        console.log(`node B database ${process.env.BET_PARITY_DB_NAME} is not reachable; skipping`);
-        context.skip();
-    }
+    // so an unreachable node B would hang the suite instead of failing it.
+    await gateNodeB(context, { dbName, host, port, ping: () => state.nodeB.ping() });
 }
 
 async function prepareParityVenue() {

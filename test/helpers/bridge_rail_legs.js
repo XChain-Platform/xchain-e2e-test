@@ -80,7 +80,7 @@ const RAIL_DRIVES = {
         root: 'test/integration/bridge_rail_base.test.js',
         glob: 'test/integration/bridge_rail_base.test/*.test.js',
         legs: {
-            full: { grep: null, minPassed: 16 },
+            full: { grep: null, minPassed: 17 },
         },
     },
     token: {
@@ -110,7 +110,7 @@ const RAIL_DRIVES = {
                     'token AT8 \\((?:cap|invariant)\\):'].join('|'),
                 minPassed: 9,
             },
-            full: { grep: null, minPassed: 28 },
+            full: { grep: null, minPassed: 34 },
         },
     },
     list_share: {

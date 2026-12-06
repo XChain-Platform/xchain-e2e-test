@@ -22,12 +22,14 @@ const {
 } = require('../test/helpers/rail_preflight/rail_drive_processes')
 const { triageJournal } = require('./rail_journal_triage')
 const { limitSchedule, parseGraceMinutes } = require('./rail_leg/rail_leg_limit')
+const { mochaFiles, writeRailRunRecord } = require('./rail_leg/rail_run_record')
 
 const REPO_ROOT = path.resolve(__dirname, '..')
 const MOCHA = './node_modules/.bin/mocha'
 const DEFAULT_LIMIT_MINUTES = 45
 const DEFAULT_TEARDOWN_GRACE_MINUTES = 20
 const STACK_PREFIX_KEY = 'ATTEST_MIRROR_STACK_PREFIX='
+const RAIL_SIBLINGS = ['xchain-hub', 'xchain-indexer', 'xchain-sdk']
 const ENV_KEYS_SET = [
     'COIN',
     'NETWORK',
@@ -92,6 +94,8 @@ function buildLegCommand (driveName, legName, opts = {}) {
         ])],
         journalPath: path.join(journalDir, 'case-journal.jsonl'),
         reportPath,
+        files,
+        recordFile: drive.root || files[0],
         minPassed: leg.minPassed,
     }
 }
@@ -281,6 +285,62 @@ function triageMochaReport (command) {
     return true
 }
 
+function railRecordFiles (command) {
+    if (command.reportPath) {
+        try {
+            return mochaFiles(readMochaReport(command.reportPath), {
+                repoRoot: command.cwd,
+                expectedFiles: command.files,
+            })
+        } catch {
+            return command.files.map((file) => ({ file, passed: 0, failed: 0, pending: 0, titles: [] }))
+        }
+    }
+    try {
+        const journalText = fs.readFileSync(command.journalPath, 'utf8')
+        const result = triageJournal(journalText, {
+            minPassed: command.minPassed,
+        })
+        const latest = new Map()
+        for (const line of journalText.split(/\r?\n/)) {
+            try {
+                const entry = JSON.parse(line)
+                if (entry && !Array.isArray(entry) && typeof entry.title === 'string') {
+                    latest.delete(entry.title)
+                    latest.set(entry.title, entry)
+                }
+            } catch {
+                // Malformed journal lines are already reflected in triage output.
+            }
+        }
+        return [{
+            file: command.recordFile,
+            passed: result.passed,
+            failed: result.failed,
+            pending: [...latest.values()].filter((entry) => entry.state === 'pending').length,
+            titles: [],
+        }]
+    } catch {
+        return [{ file: command.recordFile, passed: 0, failed: 0, pending: 0, titles: [] }]
+    }
+}
+
+function recordRailRun (command, startedAt) {
+    writeRailRunRecord({
+        repoRoot: REPO_ROOT,
+        runner: 'bin/rail_leg_drive.js',
+        venue: command.env.NETWORK,
+        coin: command.env.COIN,
+        startedAt,
+        finishedAt: new Date(),
+        siblingRoot: command.env.BRIDGE_RAIL_REPO_ROOT,
+        siblingRepos: RAIL_SIBLINGS,
+        armedMapFingerprint: null,
+        files: railRecordFiles(command),
+        env: command.env,
+    })
+}
+
 async function main (argv) {
     const options = parseArgs(argv)
     const competing = findCompetingDrive()
@@ -296,12 +356,17 @@ async function main (argv) {
         printDryRun(command)
         return 0
     }
-    fs.mkdirSync(options.journalDir, { recursive: true })
-    fs.rmSync(command.journalPath, { force: true })
-    if (command.reportPath) fs.rmSync(command.reportPath, { force: true })
-    const childResult = await runChild(command, options.limitMinutes, options.teardownGraceMinutes)
-    const passed = triageFile(command)
-    return passed && !childResult.timedOut ? 0 : 1
+    const startedAt = new Date()
+    try {
+        fs.mkdirSync(options.journalDir, { recursive: true })
+        fs.rmSync(command.journalPath, { force: true })
+        if (command.reportPath) fs.rmSync(command.reportPath, { force: true })
+        const childResult = await runChild(command, options.limitMinutes, options.teardownGraceMinutes)
+        const passed = triageFile(command)
+        return passed && !childResult.timedOut ? 0 : 1
+    } finally {
+        recordRailRun(command, startedAt)
+    }
 }
 
 module.exports = {
@@ -310,6 +375,7 @@ module.exports = {
     findCompetingDrive,
     otherRailDrives,
     processStackPrefix,
+    railRecordFiles,
 }
 
 if (require.main === module) {

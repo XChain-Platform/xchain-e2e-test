@@ -58,6 +58,7 @@ async function balanceOf(address, tick) {
 }
 
 async function submitBinding(depositor, wire) {
+    // stake-teardown-ok: Broadcast only a controller binding wire here.
     const txHash = await transactionHelper.createAndSendTransaction(depositor, wire)
     await waitForTxIndexed(txHash, { timeoutMs: 120000, intervalMs: 250 })
 }

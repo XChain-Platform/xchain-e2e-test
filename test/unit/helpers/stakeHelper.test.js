@@ -15,13 +15,18 @@ const assert = require('assert')
 const transactionHelper = require('../../helpers/core/transactionHelper')
 const helper = require('../../helpers/stakeHelper')
 const stakeTeardown = require('../../helpers/stakeTeardown')
+const keyProof = require('../../helpers/keyProof')
 
 const addressInfo = { address: 'addr1', privateKey: Buffer.alloc(32), publicKey: Buffer.alloc(33) }
+const signingKey = keyProof.signingKeyFromSeed(Buffer.alloc(32, 0x02))
+const signingPubkey = signingKey.signingPubkey
 
 describe('stakeHelper', () => {
     let createTxStub
 
     beforeEach(() => {
+        global.NETWORK = 'regtest'
+        global.COIN_CODE = 'BTC'
         createTxStub = sinon.stub(transactionHelper, 'createAndSendTransaction').resolves('abc123')
         global.indexerDatabase = {
             waitForStake: sinon.stub().resolves({ id: 220 }),
@@ -36,19 +41,21 @@ describe('stakeHelper', () => {
 
     describe('sendStakeV1 (new stake)', () => {
         it('should build correct message', async () => {
-            const result = await helper.sendStakeV1(addressInfo, '1000.00000000', 'pubkey123')
+            const result = await helper.sendStakeV1(addressInfo, '1000.00000000', signingPubkey,
+                signingKey.privateKey)
 
             const msg = createTxStub.firstCall.args[1]
-            assert.strictEqual(msg, 'STAKE|1|1000.00000000|pubkey123')
+            assert.match(msg, new RegExp('^STAKE\\|1\\|1000\\.00000000\\|' + signingPubkey +
+                '\\|[0-9a-f]{128}$'))
             assert.strictEqual(result.txHash, 'abc123')
             assert.deepStrictEqual(result.stake, { id: 220 })
         })
 
         it('should call waitForStake with source + signingPubkey + txHash', async () => {
-            await helper.sendStakeV1(addressInfo, '500', 'pubkey456')
+            await helper.sendStakeV1(addressInfo, '500', signingPubkey, signingKey.privateKey)
             const waitArg = global.indexerDatabase.waitForStake.firstCall.args[0]
             assert.strictEqual(waitArg.source, 'addr1')
-            assert.strictEqual(waitArg.signingPubkey, 'pubkey456')
+            assert.strictEqual(waitArg.signingPubkey, signingPubkey)
             assert.strictEqual(waitArg.txHash, 'abc123')
             assert.strictEqual(waitArg.status, 'valid')
         })
@@ -97,25 +104,25 @@ describe('stakeHelper', () => {
         afterEach(() => stakeTeardown.reset())
 
         it('books a v1 stake for release', async () => {
-            await helper.sendStakeV1(addressInfo, '1000.00000000', 'pubkeyTD1')
+            await helper.sendStakeV1(addressInfo, '1000.00000000', signingPubkey, signingKey.privateKey)
             const out = stakeTeardown.outstanding()
             assert.strictEqual(out.length, 1)
-            assert.strictEqual(out[0].signingPubkey, 'pubkeyTD1')
+            assert.strictEqual(out[0].signingPubkey, signingPubkey)
             assert.strictEqual(out[0].source, 'addr1')
         })
 
         it('books a v2 top-up onto the same debt', async () => {
-            await helper.sendStakeV1(addressInfo, '1000.00000000', 'pubkeyTD2')
-            await helper.sendStakeV2(addressInfo, '500.00000000', 'pubkeyTD2')
+            await helper.sendStakeV1(addressInfo, '1000.00000000', signingPubkey, signingKey.privateKey)
+            await helper.sendStakeV2(addressInfo, '500.00000000', signingPubkey)
             assert.strictEqual(stakeTeardown.outstanding().length, 1)
         })
 
         it('a full UNSTAKE discharges it, a partial one does not', async () => {
-            await helper.sendStakeV1(addressInfo, '1000.00000000', 'pubkeyTD3')
-            await helper.sendUnstakeV0(addressInfo, 'pubkeyTD3', '250')
+            await helper.sendStakeV1(addressInfo, '1000.00000000', signingPubkey, signingKey.privateKey)
+            await helper.sendUnstakeV0(addressInfo, signingPubkey, '250')
             assert.strictEqual(stakeTeardown.outstanding().length, 1,
                 'the residual is re-staked, so the pubkey is still a member')
-            await helper.sendUnstakeV0(addressInfo, 'pubkeyTD3')
+            await helper.sendUnstakeV0(addressInfo, signingPubkey)
             assert.strictEqual(stakeTeardown.outstanding().length, 0)
         })
 
@@ -123,26 +130,29 @@ describe('stakeHelper', () => {
             global.indexerDatabase.waitForContractStake = sinon.stub().resolves({ id: 230 })
             global.indexerDatabase.waitForContractUnstake = sinon.stub().resolves({ id: 231 })
 
-            await helper.sendStakeV3(addressInfo, '10.00000000', 'pubkeyTD4', 42, 'TOK')
+            await helper.sendStakeV3(addressInfo, '10.00000000', signingPubkey, 42, 'TOK',
+                signingKey.privateKey)
             const out = stakeTeardown.outstanding()
             assert.strictEqual(out.length, 1)
             assert.strictEqual(out[0].contractIndex, 42)
             assert.strictEqual(out[0].tick, 'TOK')
 
-            await helper.sendUnstakeV1(addressInfo, 'pubkeyTD4', 42, 'TOK')
+            await helper.sendUnstakeV1(addressInfo, signingPubkey, 42, 'TOK')
             assert.strictEqual(stakeTeardown.outstanding().length, 0)
         })
 
         it('undoes an expected-invalid contract stake booking after its row appears', async () => {
             global.indexerDatabase.checkContractStake = sinon.stub().resolves({ status: 'invalid: not stakeable' })
-            await helper.sendStakeV3Invalid(addressInfo, '10', 'pubkeyTD5', 42, 'TOK', 10)
+            await helper.sendStakeV3Invalid(addressInfo, '10', signingPubkey, 42, 'TOK',
+                signingKey.privateKey, 10)
             assert.strictEqual(stakeTeardown.outstanding().length, 0)
             assert.strictEqual(global.indexerDatabase.checkContractStake.firstCall.args[0].txHash, 'abc123')
         })
 
         it('keeps an unexpectedly valid contract stake booked for release', async () => {
             global.indexerDatabase.checkContractStake = sinon.stub().resolves({ status: 'valid' })
-            await helper.sendStakeV3Invalid(addressInfo, '10', 'pubkeyTD6', 42, 'TOK', 10)
+            await helper.sendStakeV3Invalid(addressInfo, '10', signingPubkey, 42, 'TOK',
+                signingKey.privateKey, 10)
             const out = stakeTeardown.outstanding()
             assert.strictEqual(out.length, 1)
             assert.strictEqual(out[0].contractIndex, 42)
@@ -151,7 +161,8 @@ describe('stakeHelper', () => {
 
         it('keeps an unseen contract stake booked because it may still confirm', async () => {
             global.indexerDatabase.checkContractStake = sinon.stub().resolves(null)
-            await helper.sendStakeV3Invalid(addressInfo, '10', 'pubkeyTD7', 42, 'TOK', 0)
+            await helper.sendStakeV3Invalid(addressInfo, '10', signingPubkey, 42, 'TOK',
+                signingKey.privateKey, 0)
             assert.strictEqual(stakeTeardown.outstanding().length, 1)
         })
     })
@@ -167,27 +178,28 @@ describe('stakeHelper', () => {
                 opts.onBroadcast('abc123')
                 throw new Error('post-broadcast wait failed')
             })
-            await assert.rejects(helper.sendStakeV1(addressInfo, '1000', 'pubkeyPB1'), /post-broadcast wait failed/)
+            await assert.rejects(helper.sendStakeV1(addressInfo, '1000', signingPubkey,
+                signingKey.privateKey), /post-broadcast wait failed/)
             const out = stakeTeardown.outstanding()
             assert.strictEqual(out.length, 1)
-            assert.strictEqual(out[0].signingPubkey, 'pubkeyPB1')
+            assert.strictEqual(out[0].signingPubkey, signingPubkey)
         })
 
         it('books a v2 top-up once when the callback fires and the helper then returns', async () => {
-            await helper.sendStakeV1(addressInfo, '1000', 'pubkeyPB2')
+            await helper.sendStakeV1(addressInfo, '1000', signingPubkey, signingKey.privateKey)
             createTxStub.callsFake(async (a, msg, raw, outs, type, key, skip, opts) => {
                 opts.onBroadcast('abc123')
                 opts.onBroadcast('abc123')
                 return 'abc123'
             })
-            await helper.sendStakeV2(addressInfo, '500', 'pubkeyPB2')
+            await helper.sendStakeV2(addressInfo, '500', signingPubkey)
             const out = stakeTeardown.outstanding()
             assert.strictEqual(out.length, 1)
             assert.deepStrictEqual(out[0].amounts, ['1000', '500'])
         })
 
         it('books a stake whose helper never announces the broadcast', async () => {
-            await helper.sendStakeV1(addressInfo, '1000', 'pubkeyPB3')
+            await helper.sendStakeV1(addressInfo, '1000', signingPubkey, signingKey.privateKey)
             assert.strictEqual(stakeTeardown.outstanding().length, 1)
         })
     })
@@ -201,42 +213,45 @@ describe('stakeHelper', () => {
         it('keeps a v1 stake booked when the wait times out with no row yet', async () => {
             global.indexerDatabase.waitForStake = sinon.stub().resolves(null)
             global.indexerDatabase.checkStake = sinon.stub().resolves(null)
-            await assert.rejects(helper.sendStakeV1(addressInfo, '1000', 'pubkeyTO1'), /at status=valid/)
+            await assert.rejects(helper.sendStakeV1(addressInfo, '1000', signingPubkey,
+                signingKey.privateKey), /at status=valid/)
             const out = stakeTeardown.outstanding()
             assert.strictEqual(out.length, 1)
-            assert.strictEqual(out[0].signingPubkey, 'pubkeyTO1')
+            assert.strictEqual(out[0].signingPubkey, signingPubkey)
         })
 
         it('keeps the booking when the wait and the read-back both fail', async () => {
             global.indexerDatabase.waitForStake = sinon.stub().rejects(new Error('database never answered'))
             global.indexerDatabase.checkStake = sinon.stub().rejects(new Error('database never answered'))
-            await assert.rejects(helper.sendStakeV1(addressInfo, '1000', 'pubkeyTO2'), /never answered/)
+            await assert.rejects(helper.sendStakeV1(addressInfo, '1000', signingPubkey,
+                signingKey.privateKey), /never answered/)
             assert.strictEqual(stakeTeardown.outstanding().length, 1)
         })
 
         it('gives the booking back when the indexer recorded the stake as rejected', async () => {
             global.indexerDatabase.waitForStake = sinon.stub().resolves(null)
             global.indexerDatabase.checkStake = sinon.stub().resolves({ status: 'invalid: insufficient funds (STAKE)' })
-            await assert.rejects(helper.sendStakeV1(addressInfo, '1000', 'pubkeyTO3'))
+            await assert.rejects(helper.sendStakeV1(addressInfo, '1000', signingPubkey,
+                signingKey.privateKey))
             assert.strictEqual(stakeTeardown.outstanding().length, 0)
             const arg = global.indexerDatabase.checkStake.firstCall.args[0]
-            assert.deepStrictEqual(arg, { source: 'addr1', signingPubkey: 'pubkeyTO3', txHash: 'abc123' })
+            assert.deepStrictEqual(arg, { source: 'addr1', signingPubkey, txHash: 'abc123' })
         })
 
         it('a rejected top-up leaves an already-released stake released', async () => {
-            await helper.sendStakeV1(addressInfo, '1000', 'pubkeyTO4')
-            await helper.sendUnstakeV0(addressInfo, 'pubkeyTO4')
+            await helper.sendStakeV1(addressInfo, '1000', signingPubkey, signingKey.privateKey)
+            await helper.sendUnstakeV0(addressInfo, signingPubkey)
             global.indexerDatabase.waitForStake = sinon.stub().resolves(null)
             global.indexerDatabase.checkStake = sinon.stub().resolves({ status: 'invalid: no active stake' })
-            await assert.rejects(helper.sendStakeV2(addressInfo, '500', 'pubkeyTO4'))
+            await assert.rejects(helper.sendStakeV2(addressInfo, '500', signingPubkey))
             assert.strictEqual(stakeTeardown.outstanding().length, 0)
         })
 
         it('a rejected top-up leaves an outstanding stake with only its own amounts', async () => {
-            await helper.sendStakeV1(addressInfo, '1000', 'pubkeyTO5')
+            await helper.sendStakeV1(addressInfo, '1000', signingPubkey, signingKey.privateKey)
             global.indexerDatabase.waitForStake = sinon.stub().resolves(null)
             global.indexerDatabase.checkStake = sinon.stub().resolves({ status: 'invalid: AMOUNT (format)' })
-            await assert.rejects(helper.sendStakeV2(addressInfo, '500', 'pubkeyTO5'))
+            await assert.rejects(helper.sendStakeV2(addressInfo, '500', signingPubkey))
             const out = stakeTeardown.outstanding()
             assert.strictEqual(out.length, 1)
             assert.deepStrictEqual(out[0].amounts, ['1000'])
@@ -245,7 +260,8 @@ describe('stakeHelper', () => {
         it('keeps a contract stake booked under its contract and tick when the wait times out', async () => {
             global.indexerDatabase.waitForContractStake = sinon.stub().resolves(null)
             global.indexerDatabase.checkContractStake = sinon.stub().resolves(null)
-            await assert.rejects(helper.sendStakeV3(addressInfo, '10', 'pubkeyTO6', 42, 'TOK'))
+            await assert.rejects(helper.sendStakeV3(addressInfo, '10', signingPubkey, 42, 'TOK',
+                signingKey.privateKey))
             const out = stakeTeardown.outstanding()
             assert.strictEqual(out.length, 1)
             assert.strictEqual(out[0].contractIndex, 42)
@@ -255,16 +271,16 @@ describe('stakeHelper', () => {
 
     describe('sendDelegateV0', () => {
         it('should build correct message', async () => {
-            const result = await helper.sendDelegateV0(addressInfo, 'newPubkey789')
+            const result = await helper.sendDelegateV0(addressInfo, signingPubkey, signingKey.privateKey)
 
             const msg = createTxStub.firstCall.args[1]
-            assert.strictEqual(msg, 'DELEGATE|0|newPubkey789')
+            assert.match(msg, new RegExp('^DELEGATE\\|0\\|' + signingPubkey + '\\|[0-9a-f]{128}$'))
             assert.strictEqual(result.txHash, 'abc123')
             assert.deepStrictEqual(result.delegation, { id: 222 })
         })
 
         it('should call waitForDelegation once', async () => {
-            await helper.sendDelegateV0(addressInfo, 'pk')
+            await helper.sendDelegateV0(addressInfo, signingPubkey, signingKey.privateKey)
             assert(global.indexerDatabase.waitForDelegation.calledOnce)
         })
     })

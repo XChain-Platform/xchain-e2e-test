@@ -112,6 +112,20 @@ class XChainIndexerConnector {
     // The sibling RegtestMinerConnector.unwrap enforces the same contract for
     // the same reason; this is that contract applied to the indexer.
     async call(method, params){
+        return this.requestResult(method, params, this.apiKey, false)
+    }
+
+    async callExactFeeQuote(params){
+        return this.call('feequoteexact', params)
+    }
+
+    // Call a public method without credentials and preserve a method-level
+    // refusal so a test can assert its complete result envelope.
+    async callPublicResult(method, params){
+        return this.requestResult(method, params, null, true)
+    }
+
+    async requestResult(method, params, apiKey, allowResultError){
         const data = {
             jsonrpc: '2.0',
             method: method,
@@ -120,7 +134,7 @@ class XChainIndexerConnector {
         }
         let response = null
         try {
-            const config = this.apiKey ? { headers: { 'x-api-key': this.apiKey } } : {}
+            const config = apiKey ? { headers: { 'x-api-key': apiKey } } : {}
             response = await axios.post(this.url, data, config)
         } catch (err) {
             // A gated method answers 401 with an RPC error BODY, and axios rejects
@@ -130,7 +144,7 @@ class XChainIndexerConnector {
             // assertion that fired instead never named authentication.
             const refusal = serviceRefusal(err)
             if(refusal) throw new Error('Indexer refused ' + method + ': ' + refusal)
-            logger.info(err)
+            logger.info('Indexer ' + this.url + ' ' + method + ' failed: ' + (err.code || err.message))
             return null
         }
         if (response.data && response.data.error) {
@@ -138,7 +152,7 @@ class XChainIndexerConnector {
             throw new Error(typeof err === 'object' ? (err.message || JSON.stringify(err)) : String(err))
         }
         const result = response.data ? response.data.result : undefined
-        if (result && typeof result === 'object' && result.error) {
+        if (!allowResultError && result && typeof result === 'object' && result.error) {
             throw new Error(String(result.error))
         }
         // Test undefined/null rather than truthiness so a legitimately falsy but

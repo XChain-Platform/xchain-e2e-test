@@ -123,7 +123,8 @@ async function setupAdmissionCaps() {
         // 15000 clears both the attestation capability floor (1000) and the http_get
         // provider floor (10000) the stake-weighted path enforces.
         await gasHelper.ensureGasBalance(stakeSource, '20000')
-        await stakeHelper.sendStakeV1(stakeSource, '15000.00000000', validator.pubkey)
+        await stakeHelper.sendStakeV1(stakeSource, '15000.00000000', validator.pubkey,
+            validator.privateKey)
         validator.source = stakeSource.address
         // Session-wide registration: later suites mirror the indexer's responsible-set
         // ranking over every key staked on this chain, not just their own.

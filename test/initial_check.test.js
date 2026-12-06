@@ -197,7 +197,7 @@ function initializeConnectors() {
     global.indexerDatabase = new Database(
         DATABASE_URL, DATABASE_PORT, INDEXER_DATABASE_NAME, INDEXER_DATABASE_USER, INDEXER_DATABASE_PASS)
     global.regtestMinerConnector = new RegtestMinerConnector(
-        REGTEST_MINER_URL, REGTEST_MINER_PORT, process.env.MINER_API_KEY || null)
+        REGTEST_MINER_URL, REGTEST_MINER_PORT, process.env.MINER_API_KEY || null, global.nodeConnector)
 }
 
 // Ensure the GAS token exists on the active chain before any suite runs. BTC

@@ -34,6 +34,7 @@ const { expect } = require('chai');
 const axios = require('axios');
 const { minerRpc } = require('../helpers/minerRpc');
 const { makeSdk, submit, fundedGasAddress, mine, submitOpts } = require('./helpers/sdkHelper');
+const keyProofHelper = require('../helpers/keyProof');
 
 // BTC-side contract: fires the outbound call AND receives the bounced-back
 // call. gasLimit on the outbound leg must cover the bouncer's own
@@ -180,11 +181,19 @@ function registerHopCompletionTests() {
 
 async function stakeRelayValidator() {
     const hubPubkey = process.env.XCALL_HUB_PUBKEY;
+    const hubSeed = process.env.XCALL_HUB_SIGNING_SEED;
     expect(hubPubkey, 'XCALL_HUB_PUBKEY env (the relay hub\'s Ed25519 pubkey)').to.match(/^[0-9a-f]{64}$/);
+    expect(hubSeed, 'XCALL_HUB_SIGNING_SEED env').to.match(/^[0-9a-fA-F]{64}$/);
+    const proof = keyProofHelper.signKeyProof(hubSeed, {
+        network: global.NETWORK, coin: global.COIN_CODE, source: deployer.address,
+        action: keyProofHelper.STAKE, version: 1,
+    }, hubPubkey);
     try {
         const res = await submit(sdk,
             // stake-teardown-ok: seats the fixed relay hub key this venue keeps seated; a release would block its re-stake for the cooldown while the already-in-use branch reads it as seated.
-            { action: 'STAKE', params: { amount: '5000.00000000', signingPubkey: hubPubkey } },
+            { action: 'STAKE', params: {
+                amount: '5000.00000000', signingPubkey: hubPubkey, keyProof: proof,
+            } },
             { pubkey: deployer.address, change: deployer.address },
             submitOpts({ wif: deployer.wif })
         );

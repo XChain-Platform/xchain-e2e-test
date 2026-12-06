@@ -9,18 +9,13 @@
 // contact legal@dankest.llc.
 
 const assert = require('assert')
-const crypto = require('crypto')
 const cryptoHelper = require('../helpers/core/cryptoHelper')
 const stakeHelper = require('../helpers/stakeHelper')
+// Generate Ed25519 signing keys as 64-hex pubkeys and sign their key proofs
+// with the shared helper (same pattern as staking.test.js).
+const keyProof = require('../helpers/keyProof')
 const vmHelper = require('../helpers/vmHelper')
 const gasHelper = require('../helpers/gasHelper')
-
-// Generate an Ed25519 pubkey as a 64-hex string (same pattern as staking.test.js)
-function newSigningPubkey(){
-    const { publicKey } = crypto.generateKeyPairSync('ed25519')
-    const spkiDer = publicKey.export({ format: 'der', type: 'spki' })
-    return spkiDer.subarray(12).toString('hex')
-}
 
 // Contract staking is multi-chain; exercised against the XCHAIN token that
 // initial_check.test.js ISSUEs on every chain at suite startup. Capability
@@ -90,6 +85,7 @@ describe('Contract Staking: STAKE v3 / UNSTAKE v1 / DELEGATE v1 + slashing', fun
         let contractIndex = null
         let staker = null
         let pubkey = null
+        let signingPrivateKey = null
 
         before(async function () {
             // Deploy a fresh stakeable contract for this lifecycle test
@@ -106,11 +102,14 @@ describe('Contract Staking: STAKE v3 / UNSTAKE v1 / DELEGATE v1 + slashing', fun
                 "contract-staker", COIN, NETWORK, null, "legacy", 0, 1
             )
             await gasHelper.ensureGasBalance(staker, '500')
-            pubkey = newSigningPubkey()
+            const signingKey = keyProof.generateSigningKey()
+            pubkey = signingKey.signingPubkey
+            signingPrivateKey = signingKey.privateKey
         })
 
         it('should record a STAKE v3 row with the right (target, pubkey, tick)', async function () {
-            const result = await stakeHelper.sendStakeV3(staker, '200.00000000', pubkey, contractIndex, 'XCHAIN')
+            const result = await stakeHelper.sendStakeV3(staker, '200.00000000', pubkey,
+                contractIndex, 'XCHAIN', signingPrivateKey)
             assert(result.stake, 'contract_stakes row should exist')
             assert.strictEqual(result.stake.status, 'valid', 'stake should be valid')
             assert.strictEqual(Number(result.stake.target_contract_index), Number(contractIndex), 'target match')
@@ -149,12 +148,14 @@ describe('Contract Staking: STAKE v3 / UNSTAKE v1 / DELEGATE v1 + slashing', fun
                 "rejected-staker", COIN, NETWORK, null, "legacy", 0, 1
             )
             await gasHelper.ensureGasBalance(staker, '500')
-            const pk = newSigningPubkey()
+            const signingKey = keyProof.generateSigningKey()
+            const pk = signingKey.signingPubkey
 
             // Use the status-agnostic helper: the valid-only waitForContractStake would
             // stall the full 60s and never observe the rejection, making the assertion
             // vacuous (the row IS written with the invalid status; see stake.js).
-            const result = await stakeHelper.sendStakeV3Invalid(staker, '100.00000000', pk, deploy.contract.action_index, 'XCHAIN')
+            const result = await stakeHelper.sendStakeV3Invalid(staker, '100.00000000', pk,
+                deploy.contract.action_index, 'XCHAIN', signingKey.privateKey)
             assert(result.stake, 'a (rejected) contract_stakes row should be recorded')
             assert.notStrictEqual(result.stake.status, 'valid',
                 'STAKE v3 against non-stakeable contract must not succeed')
@@ -167,11 +168,13 @@ describe('Contract Staking: STAKE v3 / UNSTAKE v1 / DELEGATE v1 + slashing', fun
                 "ghost-staker", COIN, NETWORK, null, "legacy", 0, 1
             )
             await gasHelper.ensureGasBalance(staker, '500')
-            const pk = newSigningPubkey()
+            const signingKey = keyProof.generateSigningKey()
+            const pk = signingKey.signingPubkey
 
             // Action index that almost certainly doesn't exist as a contract.
             // Status-agnostic helper for the same reason as the non-stakeable case above.
-            const result = await stakeHelper.sendStakeV3Invalid(staker, '100.00000000', pk, 999999999, 'XCHAIN')
+            const result = await stakeHelper.sendStakeV3Invalid(staker, '100.00000000', pk,
+                999999999, 'XCHAIN', signingKey.privateKey)
             assert(result.stake, 'a (rejected) contract_stakes row should be recorded')
             assert.notStrictEqual(result.stake.status, 'valid',
                 'STAKE v3 against unknown contract must not succeed')

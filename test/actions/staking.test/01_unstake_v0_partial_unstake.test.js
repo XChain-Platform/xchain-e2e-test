@@ -9,9 +9,9 @@
 // contact legal@dankest.llc.
 
 const assert = require('assert')
-const crypto = require('crypto')
 const cryptoHelper = require('../../helpers/core/cryptoHelper')
 const stakeHelper = require('../../helpers/stakeHelper')
+const keyProof = require('../../helpers/keyProof')
 const gasHelper = require('../../helpers/gasHelper')
 const transactionHelper = require('../../helpers/core/transactionHelper')
 
@@ -19,6 +19,7 @@ const transactionHelper = require('../../helpers/core/transactionHelper')
 // the partial-unstake lifecycle asserted here.
 let partialAddr = null
 let partialPubkey = null
+let partialPrivateKey = null
 
 function requireBitcoin () {
     if (typeof COIN_CODE === 'undefined' || COIN_CODE !== 'BTC') this.skip()
@@ -30,11 +31,12 @@ async function setupPartialUnstake () {
     )
     await gasHelper.ensureGasBalance(partialAddr, '2000')
 
-    const { publicKey } = crypto.generateKeyPairSync('ed25519')
-    partialPubkey = publicKey.export({ format: 'der', type: 'spki' })
-        .subarray(12).toString('hex')
+    const signingKey = keyProof.generateSigningKey()
+    partialPubkey = signingKey.signingPubkey
+    partialPrivateKey = signingKey.privateKey
 
-    const stakeResult = await stakeHelper.sendStakeV1(partialAddr, '1000.00000000', partialPubkey)
+    const stakeResult = await stakeHelper.sendStakeV1(partialAddr, '1000.00000000',
+        partialPubkey, partialPrivateKey)
     assert.strictEqual(stakeResult.stake.status, 'valid', 'setup stake should be valid')
 
     // Activate the stake. Pause the auto-miner around the deterministic
@@ -95,10 +97,10 @@ async function rejectsOverAsk () {
         'overask-staker', COIN, NETWORK, null, 'legacy', 0, 1
     )
     await gasHelper.ensureGasBalance(overAddr, '2000')
-    const { publicKey } = crypto.generateKeyPairSync('ed25519')
-    const overPubkey = publicKey.export({ format: 'der', type: 'spki' })
-        .subarray(12).toString('hex')
-    const stakeResult = await stakeHelper.sendStakeV1(overAddr, '1000.00000000', overPubkey)
+    const signingKey = keyProof.generateSigningKey()
+    const overPubkey = signingKey.signingPubkey
+    const stakeResult = await stakeHelper.sendStakeV1(overAddr, '1000.00000000', overPubkey,
+        signingKey.privateKey)
     assert.strictEqual(stakeResult.stake.status, 'valid', 'setup stake should be valid')
     await regtestMinerConnector.pauseMining()
     try {

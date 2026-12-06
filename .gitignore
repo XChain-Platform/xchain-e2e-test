@@ -7,6 +7,7 @@
 node_modules/
 .DS_Store
 perf-results/
+/tmp/verdicts/
 # Drill staker keys (mirrorDrillFixture). Throwaway regtest mnemonics, written
 # 0600 so a teardown that cannot finish leaves its stakes RELEASABLE rather than
 # stranded in the shared capability set. Credentials, so never committed.

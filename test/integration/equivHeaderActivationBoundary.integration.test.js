@@ -69,6 +69,7 @@ const { MultiValidatorHub, ValidatorIdentity } = require('../helpers/multiValida
 const { startDisposableHubDb } = require('../helpers/disposableHubDb');
 const { seedWeightSnapshot }   = require('../helpers/seededWeightSnapshot');
 const { waitForMesh, waitFor } = require('../helpers/consensusWait');
+const { assertWeightedQuorumCertificate } = require('../helpers/weighted_quorum/assert');
 const eq = require('../../../xchain-hub/src/consensus/equivocation_header.js');
 
 const ACT = parseInt(eq.EQUIV_HEADER_ACTIVATION.regtest);
@@ -88,9 +89,9 @@ const TIP = {
     actions_hash: 'b2'.repeat(32), contract_hash: 'c3'.repeat(32)
 };
 
-// Healthy uneven weights that clear the (always-on in regtest) weighted quorum so a
-// checkpoint finalizes on every hub. S = 10000; any 2f+1 of the four clears
-// 3·Σ > 2·S. All four hubs are live so the cadence leader (pubkeys[block % N]) is
+// Keep all four sources live. Sets holding 4000 plus at least 3000 more clear
+// the strict threshold; the other three sources total only 6000 and do not. The
+// cadence leader (pubkeys[block % N]) is
 // always a live hub regardless of which side of ACT the snapshot_block sits on.
 const WEIGHTS = ['4000', '3000', '2000', '1000'];
 
@@ -185,13 +186,12 @@ async function stopBoundaryMesh(ctx) {
 
 // Every stored sig must verify against `want` and none against `other`, whatever the
 // quorum count turned out to be.
-function assertSigSides(rows, want, other, side) {
+function assertSigSides(rows, want, other, validators, side) {
     for (let i = 0; i < rows.length; i++) {
-        const total = JSON.parse(rows[i].validator_signatures).length;
+        const sigs = JSON.parse(rows[i].validator_signatures);
         assert.strictEqual(rows[i].ledger_hash, TIP.ledger_hash, 'hub ' + i + ' diverged on ledger_hash');
-        assert.ok(total >= 1, 'hub ' + i + ' must carry at least one quorum signature');
-        assert.strictEqual(verifyingCount(rows[i], want), total,
-            'hub ' + i + ': EVERY ' + side.have + ' sig must verify against ' + side.wantName);
+        assertWeightedQuorumCertificate(sigs, want, validators,
+            'hub ' + i + ' ' + side.have + ' certificate for ' + side.wantName);
         assert.strictEqual(verifyingCount(rows[i], other), 0,
             'hub ' + i + ' ' + side.have + ' sigs must NOT verify against ' + side.otherName);
     }
@@ -216,7 +216,7 @@ function describeBelowBoundary(captured) {
             // Count-INDEPENDENT invariant: the weighted quorum can finalize with as few as
             // 2 of the 4 signers (4000+3000 > 2·S/3), so assert that EVERY stored sig (not
             // some fixed count) verifies against the raw form and none against the wrapped.
-            assertSigSides(rows, raw, wrapped, {
+            assertSigSides(rows, raw, wrapped, ctx.seed.snapshot.validators, {
                 have: 'below-gate',
                 wantName: 'the bare raw canonical',
                 otherName: 'the wrapped canonical (no header was signed)',
@@ -254,7 +254,7 @@ function describeAboveBoundary(captured) {
 
             assert.ok(wrapped.startsWith(prefix), 'wrapped canonical must begin with the exact equivocation prefix');
 
-            assertSigSides(rows, wrapped, raw, {
+            assertSigSides(rows, wrapped, raw, ctx.seed.snapshot.validators, {
                 have: 'above-gate',
                 wantName: 'the EQUIV-wrapped canonical',
                 otherName: 'the bare raw canonical (the header IS signed)',

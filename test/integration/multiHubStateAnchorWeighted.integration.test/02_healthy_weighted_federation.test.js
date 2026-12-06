@@ -51,18 +51,16 @@ const dotenv = require('dotenv');
 dotenv.config({ quiet: true });
 
 const assert = require('assert');
-const { MultiValidatorHub, ValidatorIdentity } = require('../../helpers/multiValidatorHubHelper');
+const { MultiValidatorHub } = require('../../helpers/multiValidatorHubHelper');
 const { startDisposableHubDb } = require('../../helpers/disposableHubDb');
 const { seedWeightSnapshot }   = require('../../helpers/seededWeightSnapshot');
 const { waitForMesh, waitFor } = require('../../helpers/consensusWait');
+const { assertWeightedQuorumCertificate } = require('../../helpers/weighted_quorum/assert');
 const eq = require('../../../../xchain-hub/src/consensus/equivocation_header.js');
 
 // A deadline, not a settle: waitForMesh returns on the first fully-peered poll.
 const PEER_WAIT_MS = 60_000;
-// tickAll is shared by the stake-minority negative case and the healthy positive
-// one, so its window keeps its measured length and is spent POLLING: the healthy
-// federation returns as soon as every hub holds its checkpoint, while the minority
-// case can never satisfy the poll and still watches the whole window.
+// Poll every hub for its finalized row within the measured window.
 const SETTLE_MS    = 6000;
 const BLOCK_INDEX  = 100;       // seeded BTC anchor (snapshot + election block); 100 % 4 = 0 -> live leader
 
@@ -116,7 +114,7 @@ async function checkpointRows(hub) {
         ['BTC', 'regtest', TIP.block_index]);
 }
 
-function assertWeightedRows(rows) {
+function assertWeightedRows(rows, validators) {
     // Every hub holds the identical checkpoint, with weighted-quorum sigs
     // that verify against the canonical. At/above the EQUIV flag-day (regtest
     // activates at genesis -> always on) the signed bytes are the v0 raw wrapped
@@ -131,15 +129,8 @@ function assertWeightedRows(rows) {
     for (let i = 0; i < rows.length; i++) {
         assert.strictEqual(rows[i].ledger_hash, TIP.ledger_hash, 'hub ' + i + ' diverged on ledger_hash');
         const sigs = JSON.parse(rows[i].validator_signatures);
-        const verifying = new Set();
-        for (const s of sigs)
-            if (ValidatorIdentity.verify(canonical, s.sig, s.pubkey)) verifying.add(s.pubkey);
-        // Count-INDEPENDENT: this weighted fixture reaches quorum at 2 of 4 signers
-        // (4000+3000 > 2·S/3), so the checkpoint can legitimately finalize with 2 sigs.
-        // Assert EVERY stored sig verifies over the canonical, not a fixed >=3 floor.
-        assert.ok(sigs.length >= 1, 'hub ' + i + ' must carry at least one quorum sig');
-        assert.strictEqual(verifying.size, sigs.length,
-            'hub ' + i + ': every stored sig must verify over the canonical (got ' + verifying.size + '/' + sigs.length + ')');
+        // Check stake rather than a fixed signer count because 4000+3000 clears quorum.
+        assertWeightedQuorumCertificate(sigs, canonical, validators, 'hub ' + i);
     }
     const distinct = new Set(rows.map((r) => r.ledger_hash + '|' + r.checkpoint_seq));
     assert.strictEqual(distinct.size, 1, 'all hubs must hold the identical checkpoint');
@@ -193,7 +184,7 @@ describe('MultiValidatorHub: STAKE_WEIGHTED_QUORUM oracle_publish checkpoint (WI
                 rows.push(r[0]);
             }
 
-            assertWeightedRows(rows);
+            assertWeightedRows(rows, seed.snapshot.validators);
         });
     });
 });

@@ -55,6 +55,7 @@ const { expect } = require('chai');
 const { makeSdk, submit, fundedGasAddress, mine, submitOpts, loadSDK } = require('../helpers/sdkHelper');
 const attestationHelper = require('../../helpers/attestationHelper');
 const stakeTeardown = require('../../helpers/stakeTeardown');
+const keyProofHelper = require('../../helpers/keyProof');
 const { requireResponsibleValidator } = require('../../helpers/federationGuards');
 // Reuse the harness's SDK resolver (sibling checkout or installed dep) to get
 // the top-level AttestationHelpers builders (also exposed as sdk.attestation).
@@ -192,9 +193,15 @@ Object.defineProperties(state, {
 async function submitValidatorStake(stakeAmount) {
     let booking = null;
     let result;
+    const proof = keyProofHelper.signKeyProof(validator.privateKey, {
+        network: global.NETWORK, coin: global.COIN_CODE, source: operator.address,
+        action: keyProofHelper.STAKE, version: 1,
+    }, validator.pubkey);
     try {
         result = await submit(sdk,
-            { action: 'STAKE', params: { version: 1, amount: stakeAmount, signingPubkey: validator.pubkey } },
+            { action: 'STAKE', params: {
+                version: 1, amount: stakeAmount, signingPubkey: validator.pubkey, keyProof: proof,
+            } },
             { pubkey: operator.address, change: operator.address },
             submitOpts({ wif: operator.wif, onProgress(step) {
                 if (step === 'waiting' && !booking) booking = stakeTeardown.bookBroadcastStake({

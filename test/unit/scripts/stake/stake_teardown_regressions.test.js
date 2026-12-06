@@ -52,6 +52,55 @@ describe('check-stake-teardown origin fidelity', function () {
     })
 })
 
+describe('check-stake-teardown lexical scope', function () {
+    it('keeps bindings from unrelated functions separate', function () {
+        const source = ["async function stake(){ const action = 'STAKE'",
+            "const payload = action + '|1|1000|' + pk",
+            'await tx.createAndSendTransaction(addr, payload) }',
+            "function unrelated(){ const action = 'SEND'",
+            "const payload = action + '|1|' + pk",
+            'return payload }'].join('\n')
+        assert.deepStrictEqual(scan(source).map((hit) => hit.line), [1])
+    })
+
+    it('keeps bindings separate when the unrelated function comes first', function () {
+        const source = ["function unrelated(){ const action = 'SEND'",
+            "const payload = action + '|1|' + pk", 'return payload }',
+            "async function stake(){ const action = 'STAKE'",
+            "const payload = action + '|1|1000|' + pk",
+            'await tx.createAndSendTransaction(addr, payload) }'].join('\n')
+        assert.deepStrictEqual(scan(source).map((hit) => hit.line), [4])
+    })
+
+    it('resolves a broadcast payload through its innermost block', function () {
+        const innerSend = ["const payload = 'STAKE|1|1000|' + pk", '{',
+            "const payload = 'SEND|1|' + pk", 'void payload', '}',
+            'tx.createAndSendTransaction(addr, payload)'].join('\n')
+        const innerStake = ["const payload = 'SEND|1|' + pk", '{',
+            "const payload = 'STAKE|1|1000|' + pk",
+            'tx.createAndSendTransaction(addr, payload)', '}'].join('\n')
+        assert.deepStrictEqual(scan(innerSend).map((hit) => hit.line), [1])
+        assert.deepStrictEqual(scan(innerStake).map((hit) => hit.line), [3])
+    })
+
+    it('honors a registration in the function that broadcasts the stake', function () {
+        const source = ["async function stake(){ const action = 'STAKE'",
+            "const payload = action + '|1|1000|' + pk",
+            'await tx.createAndSendTransaction(addr, payload)', REGISTER, '}',
+            "function unrelated(){ const action = 'SEND'",
+            "const payload = action + '|1|' + pk", 'return payload }'].join('\n')
+        assert.strictEqual(scan(source).length, 0)
+    })
+
+    it('sweeps same-named declarations from separate functions', function () {
+        const source = ["function first(){ const action = 'STAKE'",
+            "const msg = action + '|1|1000|' + pk", 'opaque(msg) }',
+            "function second(){ const action = 'STAKE'",
+            "const msg = action + '|1|1000|' + pk", 'opaque(msg) }', REGISTER].join('\n')
+        assert.deepStrictEqual(scan(source).map((hit) => hit.line), [1, 4])
+    })
+})
+
 describe('check-stake-teardown booking fidelity', function () {
     it('rejects bookings whose first argument cannot register a stake', function () {
         const calls = [
