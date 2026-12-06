@@ -54,7 +54,7 @@ const assert = require('assert');
 const { MultiValidatorHub }    = require('../../helpers/multiValidatorHubHelper');
 const { startDisposableHubDb } = require('../../helpers/disposableHubDb');
 const { seedWeightSnapshot }   = require('../../helpers/seededWeightSnapshot');
-const { waitForMesh, waitFor, nominalOracleRoundTime } = require('../../helpers/consensusWait');
+const { waitForMesh, waitFor, nominalOracleRoundTime, scheduledOracleRound } = require('../../helpers/consensusWait');
 
 function hubRequire(rel) { return require(path.resolve(__dirname, '../../../../xchain-hub', rel)); }
 const OracleConsensus = hubRequire('src/oracle/consensus.js');
@@ -68,7 +68,6 @@ const PEER_WAIT_MS = 60_000;
 // the minority case can never satisfy the poll and still watches the whole window.
 const SETTLE_MS    = 6000;
 const BLOCK_INDEX  = 100;       // BTC block boundary the round locks the snapshot at (>=0 -> weighted on regtest)
-const ROUND        = 100;
 const PAIR         = 'BTC/USD';
 const PRICE        = '60000';
 
@@ -93,31 +92,31 @@ async function attachOracle(mvh) {
 // Inject the SAME submission set (one price per live hub addr) into every hub's
 // round buffer so each independently aggregates the identical canonical and the
 // leader's proposal verifies on every follower.
-function injectSubmissions(mvh) {
+function injectSubmissions(mvh, round) {
     const addrs = mvh.hubs.map((h) => h.getPeerManager().validatorAddr);
     for (const hub of mvh.hubs) {
         const subs = new Map();
         for (const addr of addrs) subs.set(addr, { prices: [{ coinPair: PAIR, price: PRICE }] });
-        hub['_wtRound'].submissions.set(ROUND, subs);
+        hub['_wtRound'].submissions.set(round, subs);
     }
 }
 
-async function finalizeAll(mvh) {
-    await Promise.all(mvh.hubs.map((h) => h['_wtOracle'].finalizeRound(ROUND, BLOCK_INDEX, nominalOracleRoundTime(h['_wtOracle'], ROUND)).catch(() => {})));
+async function finalizeAll(mvh, round) {
+    await Promise.all(mvh.hubs.map((h) => h['_wtOracle'].finalizeRound(round, BLOCK_INDEX, nominalOracleRoundTime(h['_wtOracle'], round)).catch(() => {})));
     await waitFor(async () => {
         const counts = [];
         for (const hub of mvh.hubs) {
-            try { counts.push((await snapshotRows(hub)).length); }
+            try { counts.push((await snapshotRows(hub, round)).length); }
             catch (internal) { counts.push(0); }
         }
         return { ok: counts.length > 0 && counts.every((c) => c >= 1), counts: counts };
     }, { timeoutMs: SETTLE_MS });
 }
 
-async function snapshotRows(hub) {
+async function snapshotRows(hub, round) {
     return hub.db.doQuery(
         'SELECT * FROM price_snapshots WHERE round_number = ? AND coin_pair = ?',
-        [ROUND, PAIR]);
+        [round, PAIR]);
 }
 
 describe('MultiValidatorHub: STAKE_WEIGHTED_QUORUM price PBFT round (WI-1 Suite A3, L2)', function () {
@@ -125,7 +124,7 @@ describe('MultiValidatorHub: STAKE_WEIGHTED_QUORUM price PBFT round (WI-1 Suite 
 
 
     describe('a healthy weighted federation finalizes the price on every hub', function () {
-        let db, mvh, seed, oracle;
+        let db, mvh, seed, oracle, round;
 
         before(async function () {
             db = await startDisposableHubDb();
@@ -147,7 +146,8 @@ describe('MultiValidatorHub: STAKE_WEIGHTED_QUORUM price PBFT round (WI-1 Suite 
                 ],
             });
             oracle = await attachOracle(mvh);
-            injectSubmissions(mvh);
+            round = scheduledOracleRound(mvh.hubs[0]['_wtOracle']);
+            injectSubmissions(mvh, round);
         });
 
         after(async function () {
@@ -158,10 +158,10 @@ describe('MultiValidatorHub: STAKE_WEIGHTED_QUORUM price PBFT round (WI-1 Suite 
         });
 
         it('the weighted quorum is reached: the identical price snapshot lands on EVERY hub', async function () {
-            await finalizeAll(mvh);
+            await finalizeAll(mvh, round);
             const seen = [];
             for (let i = 0; i < mvh.hubs.length; i++) {
-                const rows = await snapshotRows(mvh.hubs[i]);
+                const rows = await snapshotRows(mvh.hubs[i], round);
                 assert.strictEqual(rows.length, 1, 'hub ' + i + ' must hold exactly one finalized price snapshot (got ' + rows.length + ')');
                 assert.strictEqual(String(rows[0].price), PRICE + '.00000000',
                     'hub ' + i + ' stored an unexpected price (got ' + rows[0].price + ')');
