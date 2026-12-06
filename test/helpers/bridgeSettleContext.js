@@ -121,6 +121,7 @@ function makeSettleContext(opts){
         mirrorTransfers: (o.mirrorTransfers || []).slice()
     };
     let nextAction = o.firstActionIndex || 5000;
+    let nextToken  = 1000;
 
     // The mirror side, read through indexerDb.mirrorDb(). These reads live in xchain-indexer
     // src/db/bridge_settlements.js as named methods, so the fixture answers those methods and
@@ -247,9 +248,20 @@ function makeSettleContext(opts){
         processTransaction: async (tx, isGenesis) => {
             state.injected.push({ data: tx.data, source: tx.source, tx_hash: tx.tx_hash,
                                   vout: tx.vout, isGenesis: isGenesis === true });
-            if(typeof o.processTransactionResult === 'function')
-                return o.processTransactionResult(tx, nextAction++);
-            return { ACTION_INDEX: nextAction++, STATUS: 'valid' };
+            const actionIndex = nextAction++;
+            const result = typeof o.processTransactionResult === 'function'
+                ? await o.processTransactionResult(tx, actionIndex)
+                : { ACTION_INDEX: actionIndex, STATUS: 'valid' };
+            const fields = String(tx.data || '').split('|');
+            const tick = fields[2];
+            if(result && result.STATUS === 'valid' && fields[0] === 'ISSUE'
+                    && fields[1] === '0' && tick && !state.tokens[tick]){
+                state.tokens[tick] = {
+                    TICK_ID: nextToken++, TICK: tick, OWNER: tx.source,
+                    DECIMALS: Number(fields[5] || 0), SUPPLY: '0'
+                };
+            }
+            return result;
         }
     };
 

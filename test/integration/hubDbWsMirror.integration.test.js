@@ -38,7 +38,7 @@ const { WebSocketServer } = require('ws');
 const HubDbBroadcaster = require('../../../xchain-hub/src/peers/hub_db_broadcaster');
 const HubDbSync        = require('../../../xchain-indexer/src/hub/hub_db_sync');
 const { startDisposableHubDb } = require('../helpers/disposableHubDb');
-const { MIRROR_SQL, readDDL } = require('../helpers/hub_db_mirror/schema');
+const { SOURCE_SQL, MIRROR_SQL, readDDL } = require('../helpers/hub_db_mirror/schema');
 const { HUB_SCHEMA_VERSION } = require('../attestMirror/helpers/hubSchemaVersion');
 
 // HubDbSync must find every mirrored local table before startup and bootstrap.
@@ -81,8 +81,10 @@ async function applyMirrorSchema(rig) {
     // Some shipped DDLs (cross_chain_calls) carry separate CREATE INDEX statements after the
     // CREATE TABLE; the pools don't enable multipleStatements, so split and run each in order.
     for (const t of Object.keys(MIRROR_SQL)) {
-        const stmts = readDDL(MIRROR_SQL[t]).split(';').map(s => s.trim()).filter(Boolean);
-        for (const s of stmts) { await rig.srcPool.query(s); await rig.repPool.query(s); }
+        const sourceStmts = readDDL(SOURCE_SQL[t]).split(';').map(s => s.trim()).filter(Boolean);
+        const mirrorStmts = readDDL(MIRROR_SQL[t]).split(';').map(s => s.trim()).filter(Boolean);
+        for (const s of sourceStmts) await rig.srcPool.query(s);
+        for (const s of mirrorStmts) await rig.repPool.query(s);
     }
 }
 

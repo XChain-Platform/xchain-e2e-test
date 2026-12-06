@@ -65,6 +65,27 @@ describe('XBRIDGE transfer: token AT1, AT2 and AT5: a general token leg', functi
         assert.deepStrictEqual(state.credits, [['BTC.FUFU', TOKEN_AMOUNT, DEST_ADDR]]);
         assert.strictEqual(state.actions[0].FORMAT, 5, 'a token settle leg is not XBRIDGE v5');
     });
+
+    it('refuses the leg without credit when the BTC.FUFU ISSUE is refused', async function(){
+        const row = tokenInLeg(ids);
+        const { ctx, state } = SETTLE.makeSettleContext({
+            coin: 'DOGE', validators: validators, tokens: {},
+            blockIndex: BLOCK, blockTime: BLOCK_TIME,
+            proof: SETTLE.buildEscrowProof({ destChain: 'DOGE', tick: 'FUFU',
+                                             balance: '50', height: CP_HEIGHT }),
+            processTransactionResult: (tx, actionIndex) => ({
+                ACTION_INDEX: actionIndex,
+                STATUS: tx.data.split('|')[2] === 'BTC.FUFU' ? 'invalid' : 'valid'
+            })
+        });
+
+        const res = await BS.applyBridgeTransfer(row, ctx);
+
+        assert.strictEqual(res.applied, false, 'a refused child ISSUE still applied');
+        assert.strictEqual(res.reason, 'the bridged token row could not be created');
+        assert.strictEqual(state.tokens['BTC.FUFU'], undefined, 'a refused child ISSUE added a token row');
+        assert.deepStrictEqual(state.credits, [], 'a refused child ISSUE still credited');
+    });
 });
 
 describe('XBRIDGE transfer: token AT1, AT2 and AT5: a general token leg (continued)', function(){

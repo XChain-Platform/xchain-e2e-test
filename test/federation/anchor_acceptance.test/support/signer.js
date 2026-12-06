@@ -29,11 +29,22 @@ function resolveSignerDep(dep){
     }
 }
 
+function resolveSignerExample(){
+    let failure;
+    for (const rel of ['docs/examples/doge-signer.example.js', 'examples/doge-signer.example.js']) {
+        try { return resolveHubFile(rel); }
+        catch (e) { failure = e; }
+    }
+    throw failure;
+}
+
 // The signer's .env contract, via process env (dotenv never overrides
 // existing vars, and no .env file is written; the WIF stays in memory).
-function exportSignerEnv(addressInfo){
-    const network = CryptoNetworks.getBitcoinJsNetwork(COIN + '-' + NETWORK);
-    process.env.DOGE_NETWORK     = COIN + '-' + NETWORK;
+function exportSignerEnv(addressInfo, options){
+    const coin = options.coin || global.COIN;
+    const networkName = options.network || global.NETWORK;
+    const network = CryptoNetworks.getBitcoinJsNetwork(coin + '-' + networkName);
+    process.env.DOGE_NETWORK     = coin + '-' + networkName;
     process.env.DOGE_ADDRESS     = addressInfo.address;
     process.env.DOGE_WIF         = wifEncode({
         version: network.wif, privateKey: Buffer.from(addressInfo.privateKey), compressed: true
@@ -47,8 +58,8 @@ function exportSignerEnv(addressInfo){
 // its own directory with its own node_modules (symlinked to the checkouts
 // the e2e host already has), loaded via HUB_SIGNER_MODULE through the
 // hub's REAL signer-loader boot path.
-function stageProductionSigner(addressInfo){
-    const examplePath = resolveHubFile('examples/doge-signer.example.js');
+function stageProductionSigner(addressInfo, options = {}){
+    const examplePath = resolveSignerExample();
     // os.tmpdir(), NOT __dirname: the e2e tree may live on a Parallels
     // share where symlink creation is unreliable; /tmp is always local.
     S.signerDir = path.join(require('os').tmpdir(), 'xchain-anchor-signer-' + process.pid);
@@ -57,8 +68,11 @@ function stageProductionSigner(addressInfo){
     fs.copyFileSync(examplePath, path.join(S.signerDir, 'signer.js'));
     for (const dep of ['xchain-sdk', 'dotenv'])
         fs.symlinkSync(resolveSignerDep(dep), path.join(S.signerDir, 'node_modules', dep), 'dir');
+    fs.mkdirSync(path.join(S.signerDir, 'node_modules', '@dankest-llc'), { recursive: true });
+    fs.symlinkSync(resolveSignerDep('xchain-sdk'),
+        path.join(S.signerDir, 'node_modules', '@dankest-llc', 'xchain-sdk'), 'dir');
 
-    exportSignerEnv(addressInfo);
+    exportSignerEnv(addressInfo, options);
 
     const { loadSignerHooks } = loadHubModule('src/lib/signer_loader.js');
     const hooks = loadSignerHooks(process.env);

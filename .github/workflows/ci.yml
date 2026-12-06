@@ -373,15 +373,42 @@ jobs:
           git -C xchain-indexer fetch --no-tags --depth=1 origin +refs/heads/develop:refs/remotes/origin/develop
           git -C xchain-indexer checkout --force --detach refs/remotes/origin/develop
 
+      # The capabilities suite stages a real hub signer, which resolves xchain-sdk beside this repo.
+      - name: Check out xchain-sdk (resolved beside this repo by the staged signer)
+        id: live_sdk_checkout
+        continue-on-error: ${{ startsWith(github.head_ref, 'release/') }}
+        uses: actions/checkout@v4
+        with:
+          repository: XChain-Platform/xchain-sdk
+          ref: ${{ startsWith(github.head_ref, 'release/') && github.head_ref || ((github.base_ref == 'master' || github.ref == 'refs/heads/master') && 'master' || 'develop') }}
+          path: xchain-sdk
+
+      - name: Fall back to xchain-sdk develop when its release branch is absent
+        if: startsWith(github.head_ref, 'release/') && steps.live_sdk_checkout.outcome == 'failure'
+        env:
+          RELEASE_REF: ${{ github.head_ref }}
+        run: |
+          set +e
+          git -C xchain-sdk ls-remote --exit-code --heads origin "refs/heads/$RELEASE_REF" >/dev/null
+          release_status=$?
+          set -e
+          if [ "$release_status" -eq 0 ]; then
+            echo "Release branch exists but checkout failed" >&2
+            exit 1
+          fi
+          if [ "$release_status" -ne 2 ]; then exit "$release_status"; fi
+          git -C xchain-sdk fetch --no-tags --depth=1 origin +refs/heads/develop:refs/remotes/origin/develop
+          git -C xchain-sdk checkout --force --detach refs/remotes/origin/develop
+
       - name: Use Node.js 22
         uses: actions/setup-node@v4
         with:
           node-version: "22.23.4"
 
-      # All three, not just the suite's own repo. See the `ws` note above.
-      - name: Install dependencies (all three trees)
+      # All four, not just the suite's own repo. See the `ws` note above.
+      - name: Install dependencies (all four trees)
         run: |
-          for d in xchain-e2e-test xchain-hub xchain-indexer; do
+          for d in xchain-e2e-test xchain-hub xchain-indexer xchain-sdk; do
             ( cd "$d" && if [ -f package-lock.json ]; then npm ci; else npm install; fi )
           done
 

@@ -44,7 +44,7 @@ const assert = require('assert');
 const { MultiValidatorHub }    = require('../helpers/multiValidatorHubHelper');
 const { startDisposableHubDb } = require('../helpers/disposableHubDb');
 const { seedWeightSnapshot }   = require('../helpers/seededWeightSnapshot');
-const { waitForMesh, waitFor, nominalOracleRoundTime } = require('../helpers/consensusWait');
+const { waitForMesh, waitFor, nominalOracleRoundTime, scheduledOracleRound } = require('../helpers/consensusWait');
 
 function hubRequire(rel) { return require(path.resolve(__dirname, '../../../xchain-hub', rel)); }
 const OracleConsensus = hubRequire('src/oracle/consensus.js');
@@ -63,7 +63,6 @@ const FIAT_DISPENSER_PRICE_WINDOW = 86400;   // indexer default (24h)
 const PEER_WAIT_MS = 60_000;
 const SETTLE_MS    = 60_000;
 const BLOCK_INDEX  = 100;
-const ROUND        = 100;
 const PAIR         = 'BTC/USD';
 const PRICE        = '60000';
 
@@ -89,23 +88,23 @@ async function attachOracle(mvh) {
     return { stop() { stops.forEach((s) => { try { s(); } catch (internal) {} }); } };
 }
 
-function injectSubmissions(mvh) {
+function injectSubmissions(mvh, round) {
     const addrs = mvh.hubs.map((h) => h.getPeerManager().validatorAddr);
     for (const hub of mvh.hubs) {
         const subs = new Map();
         for (const addr of addrs) subs.set(addr, { prices: [{ coinPair: PAIR, price: PRICE }] });
-        hub['_wtRound'].submissions.set(ROUND, subs);
+        hub['_wtRound'].submissions.set(round, subs);
     }
 }
 
 // Drive the round on every hub, then wait until every hub has written its own
 // finalized snapshot row (the post-condition every case here asserts on).
-async function finalizeAll(mvh) {
-    await Promise.all(mvh.hubs.map((h) => h['_wtOracle'].finalizeRound(ROUND, BLOCK_INDEX, nominalOracleRoundTime(h['_wtOracle'], ROUND)).catch(() => {})));
+async function finalizeAll(mvh, round) {
+    await Promise.all(mvh.hubs.map((h) => h['_wtOracle'].finalizeRound(round, BLOCK_INDEX, nominalOracleRoundTime(h['_wtOracle'], round)).catch(() => {})));
     const res = await waitFor(async () => {
         const counts = [];
         for (const hub of mvh.hubs) {
-            try { counts.push((await snapshotRows(hub)).length); }
+            try { counts.push((await snapshotRows(hub, round)).length); }
             catch (internal) { counts.push(0); }
         }
         return { ok: counts.length > 0 && counts.every((c) => c >= 1), counts: counts };
@@ -116,10 +115,10 @@ async function finalizeAll(mvh) {
     }
 }
 
-async function snapshotRows(hub) {
+async function snapshotRows(hub, round) {
     return hub.db.doQuery(
         'SELECT * FROM price_snapshots WHERE round_number = ? AND coin_pair = ?',
-        [ROUND, PAIR]);
+        [round, PAIR]);
 }
 
 // Thin price-DB shim mirroring the indexer's getPricesInTimeRange, reading the
@@ -146,7 +145,7 @@ function makePriceDb(hubDb) {
 
 describe('MultiValidatorHub: multi-hub fiat oracle round → FIAT dispenser consumption (C.2)', function () {
     this.timeout(240_000);
-    let db, mvh, seed, oracle;
+    let db, mvh, seed, oracle, round;
 
     before(async function () {
         db = await startDisposableHubDb();
@@ -158,7 +157,8 @@ describe('MultiValidatorHub: multi-hub fiat oracle round → FIAT dispenser cons
         // Uneven weights, no source ≥ 2/3 of S=10000 → multi-signer weighted quorum.
         seed = seedWeightSnapshot(mvh, { blockIndex: BLOCK_INDEX, validators: unevenWeights(ids) });
         oracle = await attachOracle(mvh);
-        injectSubmissions(mvh);
+        round = scheduledOracleRound(mvh.hubs[0]['_wtOracle']);
+        injectSubmissions(mvh, round);
     });
 
     after(async function () {
@@ -169,10 +169,10 @@ describe('MultiValidatorHub: multi-hub fiat oracle round → FIAT dispenser cons
     });
 
     it('a real multi-hub PBFT round finalizes the identical BTC/USD snapshot on every hub', async function () {
-        await finalizeAll(mvh);
+        await finalizeAll(mvh, round);
         const seen = [];
         for (let i = 0; i < mvh.hubs.length; i++) {
-            const rows = await snapshotRows(mvh.hubs[i]);
+            const rows = await snapshotRows(mvh.hubs[i], round);
             assert.strictEqual(rows.length, 1, 'hub ' + i + ' must hold exactly one finalized fiat snapshot (got ' + rows.length + ')');
             assert.strictEqual(String(rows[0].price), PRICE + '.00000000', 'hub ' + i + ' stored an unexpected price (got ' + rows[0].price + ')');
             seen.push(String(rows[0].price));
@@ -181,7 +181,7 @@ describe('MultiValidatorHub: multi-hub fiat oracle round → FIAT dispenser cons
     });
 
     it('the federated fiat row is consumed by a FIAT dispenser via the indexer reverse-match', async function () {
-        const rows = await snapshotRows(mvh.hubs[0]);
+        const rows = await snapshotRows(mvh.hubs[0], round);
         assert.strictEqual(rows.length, 1, 'expected the finalized fiat row from the prior round');
         const snapTs = Number(rows[0].block_timestamp);
 
@@ -196,7 +196,7 @@ describe('MultiValidatorHub: multi-hub fiat oracle round → FIAT dispenser cons
     });
 
     it('does not settle when the dispense is outside the 24h price window', async function () {
-        const rows = await snapshotRows(mvh.hubs[0]);
+        const rows = await snapshotRows(mvh.hubs[0], round);
         const snapTs = Number(rows[0].block_timestamp);
         const match = await indexerMatcher().reversePriceMatch(
             '0.0025', '60', PAIR, snapTs + FIAT_DISPENSER_PRICE_WINDOW + 10, FIAT_DISPENSER_PRICE_WINDOW, makePriceDb(mvh.hubs[0].db)
