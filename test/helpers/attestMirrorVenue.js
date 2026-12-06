@@ -2081,7 +2081,8 @@ function attachedCoinVenueOpts(owner, opts) {
         hubDb:        owner.hubDb,
         indexerCount: o.indexerCount || 1,
         useEnvDecoderCredential: false,
-        repoRoot:     owner.repoRoot
+        repoRoot:     owner.repoRoot,
+        chainResponseActivation: owner.chainResponseActivation
     });
 }
 
@@ -2188,6 +2189,50 @@ function hubExtraEnvFor(venueWide, perIndex, i) {
     return overlay ? mergeIndexerExtraEnv(venueWide, overlay) : venueWide;
 }
 
+// The ATTEST chain-response gate every venue hub and indexer reads (xchain-indexer
+// src/protocol_changes/shared_rows.js REGTEST_ARMING). Regtest commits it at 0, so every
+// venue request would bind from an on-chain ATTEST v7; these drills prove the mirror path,
+// which mainnet keeps below 985000 and testnet keeps in [151324, 166000).
+const CHAIN_RESPONSE_ENV = 'XC_ATTEST_CHAIN_RESPONSE_REGTEST_ACTIVATION';
+// A height no regtest chain reaches. Only digits move a row committed at 0: unset, off and
+// armed all leave it at 0, so the venue refuses anything but a height or null.
+const MIRROR_ERA_CHAIN_RESPONSE_HEIGHT = '9999999999';
+
+/**
+ * The venue's chain-response height, checked: the mirror-era default when unset, null to
+ * leave the committed 0 (a chain-era drill), else a non-negative integer height.
+ *
+ * @param {string|number|null|undefined} raw  `opts.chainResponseActivation`
+ * @returns {string|null}
+ */
+function resolveChainResponseActivation(raw) {
+    if (raw === undefined) return MIRROR_ERA_CHAIN_RESPONSE_HEIGHT;
+    if (raw === null) return null;
+    const s = String(raw).trim();
+    if (!/^\d+$/.test(s)) {
+        throw new Error('attestMirrorVenue: chainResponseActivation must be a block height or null, got ' +
+            JSON.stringify(raw) + '. ' + CHAIN_RESPONSE_ENV + ' is committed at 0 on regtest, so "off" or ' +
+            '"armed" would leave every request chain era rather than on the mirror path.');
+    }
+    return s;
+}
+
+/**
+ * The `extraEnv` a venue child is spawned with, the chain-response height layered UNDER it.
+ *
+ * One call site per child kind (hub and indexer) reads the same venue field, so the hubs
+ * that decide a request's era and the indexers that apply its response always agree, and a
+ * drill's own overlay still wins. Null height returns `extra` untouched.
+ *
+ * @param {string|null} height   `resolveChainResponseActivation`'s answer
+ * @param {object|null} extra    the child's extraEnv
+ * @returns {object|null}
+ */
+function withChainResponseEnv(height, extra) {
+    if (height === null || height === undefined) return extra;
+    return Object.assign({ [CHAIN_RESPONSE_ENV]: String(height) }, extra || {});
+}
+
 class AttestMirrorVenue {
 
     /**
@@ -2287,6 +2332,9 @@ class AttestMirrorVenue {
         // scratch here, never inherited). Null for every existing caller, so their
         // children's environments are byte-identical to what they were.
         this.indexerExtraEnv = opts.indexerExtraEnv || null;
+        // The ATTEST chain-response gate height every hub and indexer child gets, mirror era by
+        // default (see withChainResponseEnv); null leaves the committed regtest 0.
+        this.chainResponseActivation = resolveChainResponseActivation(opts.chainResponseActivation);
         // Lower-only knobs; a caller raising the round timeout must raise the
         // request-seen window with it, so the venue refuses that below.
         this.attestationPollMs = opts.attestationPollMs === undefined
@@ -2540,7 +2588,8 @@ class AttestMirrorVenue {
             // missing. Applied LAST, so a drill can override anything above deliberately.
             // The per-index overlay (see `hubEnv`) layers over the venue-wide one only when
             // this hub has one, so an unset venue passes exactly the object it always did.
-            extraEnv: hubExtraEnvFor(this.hubExtraEnv, this.hubEnv, i),
+            extraEnv: withChainResponseEnv(this.chainResponseActivation,
+                hubExtraEnvFor(this.hubExtraEnv, this.hubEnv, i)),
             path: process.env.PATH,
             home: process.env.HOME
         });
@@ -3059,7 +3108,8 @@ class AttestMirrorVenue {
             // subsystem that needs it) with the PER-INDEX overlay layered over it, and
             // null when neither was given so an unset venue builds the identical
             // environment it always did. One key, on purpose: see mergeIndexerExtraEnv.
-            extraEnv: mergeIndexerExtraEnv(this.indexerExtraEnv, indexerEnvOverlay(this.indexerEnv, i))
+            extraEnv: withChainResponseEnv(this.chainResponseActivation,
+                mergeIndexerExtraEnv(this.indexerExtraEnv, indexerEnvOverlay(this.indexerEnv, i)))
         });
 
         // --no-node-snapshot mirrors the package's own `api` script: the contract
@@ -4368,6 +4418,10 @@ module.exports = {
     // The pure composition layer, exported for test/unit/helpers/attestMirrorVenue.test.js.
     assignFollowedHubs,
     hubExtraEnvFor,
+    withChainResponseEnv,
+    resolveChainResponseActivation,
+    CHAIN_RESPONSE_ENV,
+    MIRROR_ERA_CHAIN_RESPONSE_HEIGHT,
     planPorts,
     portCount,
     resolveVenueBasePort,

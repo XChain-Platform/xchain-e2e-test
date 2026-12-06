@@ -486,6 +486,79 @@ describe('attestMirrorVenue: the indexer extraEnv overlays', function () {
     })
 })
 
+describe('attestMirrorVenue: the ATTEST chain-response height every child gets', function () {
+    const {
+        AttestMirrorVenue, withChainResponseEnv, resolveChainResponseActivation,
+        CHAIN_RESPONSE_ENV, MIRROR_ERA_CHAIN_RESPONSE_HEIGHT
+    } = require('../../helpers/attestMirrorVenue')
+    const SPAWNED = new Error('spawn captured')
+
+    // A venue with just enough state for one spawn, whose _spawn records the env and stops.
+    function capturingVenue (opts) {
+        const venue = new AttestMirrorVenue(Object.assign({ label: 'chainera' }, opts || {}))
+        const seen = {}
+        venue.hubDb = DB
+        venue.hubs = [{ index: 0, dbName: 'XChain_AM_t_Hub0', apiPort: 41000, p2pPort: 41005,
+            proxyPort: 41010, p2pAddr: '127.0.0.1:41010', feedKey: 'feed-key' }]
+        venue.indexers = [{ apiPort: 41020, indexerDbName: 'XChain_AM_t_Ixr0', mirrorDbName: 'XChain_AM_t_Mirror0',
+            hubApiUrl: 'http://127.0.0.1:41000', followsHub: 0, chainDbPrepared: true }]
+        venue['_identities'] = [{ privkeyHex: 'ab'.repeat(32) }]
+        venue['_capabilityConfigPath'] = '/tmp/x/capabilities.json'
+        venue.oracleEpochStart = 1700000000000
+        venue['_live'] = {
+            btcOracle: { url: 'http://127.0.0.1:3024', apiKey: null },
+            decoder: { host: '127.0.0.1', port: 13306, name: 'XChain_BTC_Regtest_Decoder', user: 'dec', pass: 'not-a-real-password' },
+            node: {}, tracker: {}, feeDestination: null
+        }
+        venue['_conn'] = { query: async () => [] }
+        venue['_provisionMirrorSchema'] = async () => {}
+        venue['_spawn'] = (name, entry, args, env) => { seen[name] = env; throw SPAWNED }
+        return { venue, seen }
+    }
+
+    async function spawnBoth (venue) {
+        for (const step of [() => venue['_spawnHub'](0), () => venue['_spawnIndexer'](0)]) {
+            try { await step() } catch (e) { if (e !== SPAWNED) throw e }
+        }
+    }
+
+    it('defaults to a height no regtest chain reaches, and refuses a spelling that would leave 0', () => {
+        assert.strictEqual(resolveChainResponseActivation(undefined), MIRROR_ERA_CHAIN_RESPONSE_HEIGHT)
+        assert.strictEqual(resolveChainResponseActivation(null), null)
+        assert.strictEqual(resolveChainResponseActivation(500), '500')
+        for (const bad of ['off', 'armed', '', '-1', '1e9']) {
+            assert.throws(() => resolveChainResponseActivation(bad), /block height or null/, JSON.stringify(bad))
+        }
+    })
+
+    it('layers the height under the child extraEnv, so a drill overlay still wins', () => {
+        assert.deepStrictEqual(withChainResponseEnv('9999999999', null), { [CHAIN_RESPONSE_ENV]: '9999999999' })
+        assert.deepStrictEqual(withChainResponseEnv('9999999999', { A: '1', [CHAIN_RESPONSE_ENV]: '0' }),
+            { [CHAIN_RESPONSE_ENV]: '0', A: '1' })
+        const extra = { A: '1' }
+        assert.strictEqual(withChainResponseEnv(null, extra), extra, 'null keeps the object the venue always passed')
+    })
+
+    it('reaches the hub and the indexer spawn with one value, mirror era by default', async () => {
+        const { venue, seen } = capturingVenue()
+        await spawnBoth(venue)
+        assert.strictEqual(seen.hub0[CHAIN_RESPONSE_ENV], MIRROR_ERA_CHAIN_RESPONSE_HEIGHT)
+        assert.strictEqual(seen.indexer0[CHAIN_RESPONSE_ENV], MIRROR_ERA_CHAIN_RESPONSE_HEIGHT)
+    })
+
+    it('carries a drill height to both children and leaves both unset for null', async () => {
+        const named = capturingVenue({ chainResponseActivation: 750, indexerExtraEnv: { X_ONLY_HERE: '1' } })
+        await spawnBoth(named.venue)
+        assert.strictEqual(named.seen.hub0[CHAIN_RESPONSE_ENV], '750')
+        assert.strictEqual(named.seen.indexer0[CHAIN_RESPONSE_ENV], '750')
+        assert.strictEqual(named.seen.indexer0.X_ONLY_HERE, '1', 'the venue-wide overlay survives')
+        const committed = capturingVenue({ chainResponseActivation: null })
+        await spawnBoth(committed.venue)
+        assert.strictEqual(committed.seen.hub0[CHAIN_RESPONSE_ENV], undefined)
+        assert.strictEqual(committed.seen.indexer0[CHAIN_RESPONSE_ENV], undefined)
+    })
+})
+
 describe('attestMirrorVenue: the outside-the-responsible-set picker', function () {
 
     const indexers = [
