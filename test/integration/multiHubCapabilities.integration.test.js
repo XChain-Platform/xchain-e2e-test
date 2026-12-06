@@ -40,6 +40,7 @@ const path   = require('path');
 const { MultiValidatorHub } = require('../helpers/multiValidatorHubHelper');
 const { startDisposableHubDb } = require('../helpers/disposableHubDb');
 const { waitFor, meshState }   = require('../helpers/consensusWait');
+const { stageProductionSigner } = require('../federation/anchor_acceptance.test/support/signer');
 
 const COUNT = 3;
 const PEER_WAIT_MS = 8000;
@@ -75,6 +76,30 @@ let mvh;
 let capsPath;
 let db;
 let dbSetup = null;
+let signerEnv;
+
+const SIGNER_ENV_KEYS = [
+    'DOGE_NETWORK', 'DOGE_ADDRESS', 'DOGE_WIF', 'DOGE_ENCODER_URL',
+    'DOGE_MAX_PUBLISH_FEE_SATS', 'DOGE_MAX_PHASE_FUNDING_SATS', 'HUB_SIGNER_MODULE'
+];
+
+function stageCapabilitySigner() {
+    signerEnv = Object.fromEntries(SIGNER_ENV_KEYS.map((key) => [key, process.env[key]]));
+    process.env.DOGE_MAX_PUBLISH_FEE_SATS = '100000000';
+    process.env.DOGE_MAX_PHASE_FUNDING_SATS = '100000000';
+    stageProductionSigner({
+        address: CAPS.oracle_publish.doge_address,
+        privateKey: Buffer.alloc(32, 1)
+    }, { coin: 'dogecoin', network: 'regtest' });
+}
+
+function restoreSignerEnv() {
+    if (!signerEnv) return;
+    for (const key of SIGNER_ENV_KEYS) {
+        if (signerEnv[key] === undefined) delete process.env[key];
+        else process.env[key] = signerEnv[key];
+    }
+}
 
 // Was gated on HUB_DB_USER/HUB_DB_PASS being set, which nothing in CI sets,
 // so this suite skipped itself on every venue and the live tier reported it
@@ -89,6 +114,7 @@ async function prepareCapabilityStakingDb() {
             if (disposable) {
                 capsPath = path.join(os.tmpdir(), 'mvh_caps_' + process.pid + '.json');
                 fs.writeFileSync(capsPath, JSON.stringify(CAPS));
+                stageCapabilitySigner();
             }
             return disposable;
         })();
@@ -157,6 +183,7 @@ describe('MultiValidatorHub: capability staking', function () {
         if (mvh) { await mvh.stop(); await mvh.dropDatabases(); }
         if (capsPath) { try { fs.unlinkSync(capsPath); } catch (internal) {} }
         if (db) await db.stop();
+        restoreSignerEnv();
     });
 
     it('gates qualification strictly at each capability MIN_STAKE', async function () {
