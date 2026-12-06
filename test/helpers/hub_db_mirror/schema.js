@@ -14,8 +14,8 @@ const fs = require('fs')
 const path = require('path')
 
 const MIRROR_SQL = Object.freeze({
-    price_snapshots: '../../../../xchain-hub/src/sql/price_snapshots.sql',
-    oracle_prices: '../../../../xchain-hub/src/sql/oracle_prices.sql',
+    price_snapshots: '../../../../xchain-indexer/src/sql/price_snapshots.sql',
+    oracle_prices: '../../../../xchain-indexer/src/sql/oracle_prices.sql',
     cross_chain_calls: '../../../../xchain-indexer/src/sql/cross_chain_calls.sql',
     cross_chain_matches: '../../../../xchain-indexer/src/sql/cross_chain_matches.sql',
     capability_snapshots: '../../../../xchain-indexer/src/sql/capability_snapshots.sql',
@@ -28,10 +28,16 @@ const MIRROR_SQL = Object.freeze({
     remote_token_snapshots: '../../../../xchain-indexer/src/sql/remote_token_snapshots.sql'
 })
 
+const SOURCE_SQL = Object.freeze({
+    ...MIRROR_SQL,
+    price_snapshots: '../../../../xchain-hub/src/sql/price_snapshots.sql',
+    oracle_prices: '../../../../xchain-hub/src/sql/oracle_prices.sql'
+})
+
 function readDDL(rel){
     let sql = fs.readFileSync(path.resolve(__dirname, rel), 'utf8')
     sql = sql.replace(/\/\*[\s\S]*?\*\//g, '').replace(/--[^\n\r]*/g, '')
     return sql.trim().replace(/;\s*$/, '')
 }
 
-module.exports = { MIRROR_SQL, readDDL }
+module.exports = { SOURCE_SQL, MIRROR_SQL, readDDL }

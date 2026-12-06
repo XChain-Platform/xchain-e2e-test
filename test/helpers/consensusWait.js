@@ -284,9 +284,23 @@ function nominalOracleRoundTime(oracleConsensus, round) {
     return Math.floor((epochStart + round * roundInterval) / 1000);
 }
 
+// Resolve the round the hub's own wall-clock schedule is currently admitting.
+// Manual consensus fixtures do not start OracleRound's cadence, so its
+// getCurrentRound() remains 0 even after the configured schedule advances.
+function scheduledOracleRound(oracleConsensus) {
+    const band = oracleConsensus && typeof oracleConsensus.oracleRoundBand === 'function'
+        ? oracleConsensus.oracleRoundBand()
+        : null;
+    if (!band || !Number.isSafeInteger(band.current) || band.current < 0) {
+        throw new Error('oracle consensus has no resolvable current round');
+    }
+    return band.current;
+}
+
 module.exports = {
     WS_OPEN,
     nominalOracleRoundTime,
+    scheduledOracleRound,
     sleep,
     waitFor,
     waitUntil,

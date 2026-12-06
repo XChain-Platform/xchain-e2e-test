@@ -22,6 +22,7 @@ const assert = require('assert')
 const {
     WS_OPEN, waitFor, waitUntil, openPeerCount, meshState, waitForMesh,
     readConfigEverywhere, waitForConfigEverywhere, assertNeverApplied, nominalOracleRoundTime,
+    scheduledOracleRound,
     assertHoldsThroughout
 } = require('../../helpers/consensusWait')
 
@@ -238,6 +239,18 @@ describe('consensusWait: deterministic PBFT waits', function () {
             const oc = { oracleRound: { epochStart: 1000500, roundInterval: 60000 } }
             assert.strictEqual(nominalOracleRoundTime(oc, 0), 1000)
             assert.strictEqual(nominalOracleRoundTime(oc, 100), 7000)
+        })
+    })
+
+    describe('scheduledOracleRound', function () {
+        it('uses the consensus admission band current round', function () {
+            const oc = { oracleRoundBand: () => ({ current: 7, max: 9, tolerance: 2 }) }
+            assert.strictEqual(scheduledOracleRound(oc), 7)
+        })
+
+        it('refuses an unresolved schedule', function () {
+            assert.throws(() => scheduledOracleRound({ oracleRoundBand: () => null }),
+                /no resolvable current round/)
         })
     })
 })

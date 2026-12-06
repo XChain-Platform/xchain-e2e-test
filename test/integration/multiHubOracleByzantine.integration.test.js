@@ -43,7 +43,7 @@ const { MultiValidatorHub }       = require('../helpers/multiValidatorHubHelper'
 const { startDisposableHubDb }    = require('../helpers/disposableHubDb');
 const { seedWeightSnapshot }      = require('../helpers/seededWeightSnapshot');
 const { silenceOracleValidator }  = require('../helpers/byzantineFaults');
-const { waitForMesh, waitFor, nominalOracleRoundTime } = require('../helpers/consensusWait');
+const { waitForMesh, waitFor, nominalOracleRoundTime, scheduledOracleRound } = require('../helpers/consensusWait');
 
 function hubRequire(rel) { return require(path.resolve(__dirname, '../../../xchain-hub', rel)); }
 const OracleConsensus = hubRequire('src/oracle/consensus.js');
@@ -57,7 +57,6 @@ const PEER_WAIT_MS = 60_000;
 // window). It therefore keeps its measured length.
 const SETTLE_MS    = 6000;
 const BLOCK_INDEX  = 100;
-const ROUND        = 100;
 const PAIR         = 'BTC/USD';
 const PRICE        = '60000';
 
@@ -78,42 +77,42 @@ async function attachOracle(mvh) {
     return { stop() { stops.forEach((s) => { try { s(); } catch (internal) {} }); } };
 }
 
-function injectSubmissions(mvh) {
+function injectSubmissions(mvh, round) {
     const addrs = mvh.hubs.map((h) => h.getPeerManager().validatorAddr);
     for (const hub of mvh.hubs) {
         const subs = new Map();
         for (const addr of addrs) subs.set(addr, { prices: [{ coinPair: PAIR, price: PRICE }] });
-        hub['_wtRound'].submissions.set(ROUND, subs);
+        hub['_wtRound'].submissions.set(round, subs);
     }
 }
 
 // Drive the round on every hub, then poll until `expect` hubs hold a snapshot row.
 // `expect` defaults to the whole federation, which the safety case can never reach,
 // so that case spends the full window watching (the only way to prove a negative).
-async function finalizeAll(mvh, opts) {
+async function finalizeAll(mvh, round, opts) {
     opts = opts || {};
     const expect = opts.expect === undefined ? mvh.hubs.length : opts.expect;
-    await Promise.all(mvh.hubs.map((h) => h['_wtOracle'].finalizeRound(ROUND, BLOCK_INDEX, nominalOracleRoundTime(h['_wtOracle'], ROUND)).catch(() => {})));
+    await Promise.all(mvh.hubs.map((h) => h['_wtOracle'].finalizeRound(round, BLOCK_INDEX, nominalOracleRoundTime(h['_wtOracle'], round)).catch(() => {})));
     await waitFor(async () => {
         let stored = 0;
         for (const hub of mvh.hubs) {
-            try { if ((await snapshotRows(hub)).length > 0) stored++; }
+            try { if ((await snapshotRows(hub, round)).length > 0) stored++; }
             catch (internal) { /* a hub that cannot be read has not stored it */ }
         }
         return { ok: stored >= expect, stored: stored };
     }, { timeoutMs: opts.settle || SETTLE_MS });
 }
 
-async function snapshotRows(hub) {
+async function snapshotRows(hub, round) {
     return hub.db.doQuery(
         'SELECT * FROM price_snapshots WHERE round_number = ? AND coin_pair = ?',
-        [ROUND, PAIR]);
+        [round, PAIR]);
 }
 
 // The deterministic round leader (every hub agrees: same validator set + round).
-function findOracleLeader(mvh) {
+function findOracleLeader(mvh, round) {
     return mvh.hubs.find((h) => {
-        const l = h['_wtOracle'].getLeader(ROUND);
+        const l = h['_wtOracle'].getLeader(round);
         return l && l.addr === h.getPeerManager().validatorAddr;
     });
 }
@@ -136,7 +135,7 @@ describe('MultiValidatorHub: oracle-PBFT byzantine fault tolerance (C.2)', funct
     this.timeout(240_000);
 
     describe('LIVENESS (f=1): a silent oracle validator does not stall finalization', function () {
-        let db, mvh, seed, oracle, restore;
+        let db, mvh, seed, oracle, restore, round;
 
         before(async function () {
             db = await startDisposableHubDb();
@@ -146,7 +145,8 @@ describe('MultiValidatorHub: oracle-PBFT byzantine fault tolerance (C.2)', funct
             await waitForMesh(mvh, { timeoutMs: PEER_WAIT_MS });
             seed   = seedEqual(mvh);
             oracle = await attachOracle(mvh);
-            injectSubmissions(mvh);
+            round = scheduledOracleRound(mvh.hubs[0]['_wtOracle']);
+            injectSubmissions(mvh, round);
         });
 
         after(async function () {
@@ -158,7 +158,7 @@ describe('MultiValidatorHub: oracle-PBFT byzantine fault tolerance (C.2)', funct
         });
 
         it('the honest 3-of-4 finalize the correct median; the silenced hub stores nothing', async function () {
-            const leader = findOracleLeader(mvh);
+            const leader = findOracleLeader(mvh, round);
             assert.ok(leader, 'no oracle round leader identified');
             const victim = mvh.hubs.find((h) => h !== leader);   // silence a NON-leader
             restore = silenceOracleValidator(victim);
@@ -167,19 +167,19 @@ describe('MultiValidatorHub: oracle-PBFT byzantine fault tolerance (C.2)', funct
             // wait for exactly that count rather than for a fixed window; the
             // silenced hub is checked after, which is when its emptiness means
             // something.
-            await finalizeAll(mvh, { expect: mvh.hubs.length - 1 });
+            await finalizeAll(mvh, round, { expect: mvh.hubs.length - 1 });
 
             const honest = mvh.hubs.filter((h) => h !== victim);
             const seen = [];
             for (const h of honest) {
-                const rows = await snapshotRows(h);
+                const rows = await snapshotRows(h, round);
                 assert.strictEqual(rows.length, 1, 'an honest hub must finalize exactly one price snapshot (got ' + rows.length + ')');
                 assert.strictEqual(String(rows[0].price), PRICE + '.00000000', 'honest hub stored an unexpected price (got ' + rows[0].price + ')');
                 seen.push(String(rows[0].price));
             }
             assert.strictEqual(new Set(seen).size, 1, 'honest hubs must agree on the finalized price');
 
-            const victimRows = await snapshotRows(victim);
+            const victimRows = await snapshotRows(victim, round);
             assert.strictEqual(victimRows.length, 0, 'the silenced hub must not have finalized (it processed no messages)');
         });
     });

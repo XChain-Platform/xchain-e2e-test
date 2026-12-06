@@ -51,7 +51,7 @@ const { startDisposableHubDb } = require('../helpers/disposableHubDb');
 const { seedWeightSnapshot }   = require('../helpers/seededWeightSnapshot');
 const { MockCrossChainOfferBook, makeOrder } = require('../helpers/mockCrossChainOfferBook');
 const { withGiveDecimals } = require('../attestMirror/helpers/crossChainOfferDecimals');
-const { waitForMesh, waitFor, nominalOracleRoundTime } = require('../helpers/consensusWait');
+const { waitForMesh, waitFor, nominalOracleRoundTime, scheduledOracleRound } = require('../helpers/consensusWait');
 
 const OracleConsensus = loadHubModule('src/oracle/consensus.js');
 const OracleRound     = loadHubModule('src/oracle/round.js');
@@ -74,7 +74,7 @@ function equalWeights(mvh) {
     }));
 }
 
-const ORACLE_ROUND = 100, PAIR = 'BTC/USD', PRICE = '60000';
+const PAIR = 'BTC/USD', PRICE = '60000';
 
 // The weight seed leaves getActiveValidatorSnapshot on its live path, an
 // indexer getactivevalidators fetch that no in-process hub can answer; serve the
@@ -112,12 +112,12 @@ async function attachOracle(mvh) {
     return { stop() { stops.forEach((s) => { try { s(); } catch (internal) {} }); } };
 }
 
-function injectSubmissions(mvh) {
+function injectSubmissions(mvh, round) {
     const addrs = mvh.hubs.map((h) => h.getPeerManager().validatorAddr);
     for (const hub of mvh.hubs) {
         const subs = new Map();
         for (const addr of addrs) subs.set(addr, { prices: [{ coinPair: PAIR, price: PRICE }] });
-        hub['_wtRound'].submissions.set(ORACLE_ROUND, subs);
+        hub['_wtRound'].submissions.set(round, subs);
     }
 }
 
@@ -215,7 +215,7 @@ describe('MultiValidatorHub: per-feature weighted quorum at N=10 (C.2)', functio
     });
 
     describe('Price + Fiat oracle round (OracleConsensus) finalizes at N=10', function () {
-        let db, mvh, seed, oracle;
+        let db, mvh, seed, oracle, round;
 
         before(async function () {
             db = await startDisposableHubDb();
@@ -225,7 +225,8 @@ describe('MultiValidatorHub: per-feature weighted quorum at N=10 (C.2)', functio
             await waitForMesh(mvh, { timeoutMs: PEER_WAIT_MS });
             seed   = seedOracleWeights(mvh);
             oracle = await attachOracle(mvh);
-            injectSubmissions(mvh);
+            round = scheduledOracleRound(mvh.hubs[0]['_wtOracle']);
+            injectSubmissions(mvh, round);
         });
 
         after(async function () {
@@ -236,7 +237,7 @@ describe('MultiValidatorHub: per-feature weighted quorum at N=10 (C.2)', functio
         });
 
         it('the weighted quorum (>=7 of 10) finalizes the identical price snapshot on EVERY hub', async function () {
-            await Promise.all(mvh.hubs.map((h) => h['_wtOracle'].finalizeRound(ORACLE_ROUND, BLOCK_INDEX, nominalOracleRoundTime(h['_wtOracle'], ORACLE_ROUND)).catch(() => {})));
+            await Promise.all(mvh.hubs.map((h) => h['_wtOracle'].finalizeRound(round, BLOCK_INDEX, nominalOracleRoundTime(h['_wtOracle'], round)).catch(() => {})));
             // Each hub's own price_snapshots row is the post-condition asserted below.
             await waitFor(async () => {
                 const counts = [];
@@ -244,7 +245,7 @@ describe('MultiValidatorHub: per-feature weighted quorum at N=10 (C.2)', functio
                     try {
                         counts.push((await h.db.doQuery(
                             'SELECT round_number FROM price_snapshots WHERE round_number = ? AND coin_pair = ?',
-                            [ORACLE_ROUND, PAIR])).length);
+                            [round, PAIR])).length);
                     } catch (internal) { counts.push(0); }
                 }
                 return { ok: counts.length > 0 && counts.every((c) => c >= 1), counts: counts };
@@ -252,7 +253,7 @@ describe('MultiValidatorHub: per-feature weighted quorum at N=10 (C.2)', functio
             const seen = [];
             for (let i = 0; i < mvh.hubs.length; i++) {
                 const rows = await mvh.hubs[i].db.doQuery(
-                    'SELECT * FROM price_snapshots WHERE round_number = ? AND coin_pair = ?', [ORACLE_ROUND, PAIR]);
+                    'SELECT * FROM price_snapshots WHERE round_number = ? AND coin_pair = ?', [round, PAIR]);
                 assert.strictEqual(rows.length, 1, 'hub ' + i + ' must hold exactly one finalized snapshot (got ' + rows.length + ')');
                 assert.strictEqual(String(rows[0].price), PRICE + '.00000000', 'hub ' + i + ' stored an unexpected price');
                 assert.ok(Number(rows[0].validator_count) >= QUORUM_SIGS,
