@@ -35,7 +35,7 @@ const VENDORED_CONSTANT_NAMES = {
         'CHECKPOINT_COMMITMENT_ACTIVATION', 'CROSS_CHAIN_ROYALTY_ACTIVATION', 'CROSS_SETTLE_MAX_PER_BLOCK', 'EQUIV_HEADER_ACTIVATION', 'GAS_TICK',
         'LIST_META_DESCRIPTION_MAX_BYTES', 'LIST_META_NAME_MAX_BYTES', 'LIST_SHARE_MAX_MEMBERS', 'LIST_UNION_MAX_MEMBERS', 'MAX_ACTION_DATA_LENGTH',
         'MAX_CODE_SIZE', 'MAX_DEPLOYCHUNK_PART_BYTES', 'MAX_DEPLOY_CHUNKS', 'MULTIPART_FILE_MAX_BYTES', 'MULTIPART_FILE_MAX_PARTS', 'OP_RETURN_PUSH_OVERHEAD', 'ORACLE_DEVIATION_THRESHOLD',
-        'ORACLE_VM_MAX_ROWS', 'ORACLE_VM_ROUND_WINDOW', 'PRICE_MAX', 'STAKE_WEIGHTED_QUORUM_ACTIVATION', 'STATE_COMMITMENT_ACTIVATION',
+        'ORACLE_VM_MAX_ROWS', 'ORACLE_VM_ROUND_WINDOW', 'ORDER_EXPIRY_MAX_PER_BLOCK', 'PRICE_MAX', 'STAKE_WEIGHTED_QUORUM_ACTIVATION', 'STATE_COMMITMENT_ACTIVATION',
         'THRESHOLD_SCALE', 'VALID_FIAT_CODES', 'VM_MAX_CALL_DEPTH', 'VM_MIN_CALL_GAS', 'XBRIDGE_MAX_PER_BLOCK',
         'XCALL_MAX_CALLS_PER_BLOCK', 'XCALL_MAX_DEADLINE_BLOCKS', 'XCALL_MAX_GAS', 'XCALL_MAX_HOPS', 'XCALL_MAX_RETURN_BYTES',
         'XCALL_MIN_DEADLINE_BLOCKS', 'XCALL_MIN_GAS', 'XCALL_RESULT_ORPHAN_GRACE_SECONDS', 'XPOLICY_MAX_MEMBERS', 'XPOLICY_MAX_PER_BLOCK',
@@ -70,14 +70,15 @@ const VENDORED_CONSTANT_NAMES = {
     ],
 }
 
-// The oracle VM retention bounds are indexer-only protocol constants. Their
-// canonical declarations live in the indexer activation registry rather than the
-// documentation module, so include those authoritative exports for that service.
+// These indexer-only protocol constants have canonical declarations in the indexer
+// activation registry rather than the documentation module, so include those
+// authoritative exports for that service.
 const indexerGateRegistry = require('../../../../../xchain-indexer/src/consensus/gate_registry.js')
 const CANONICAL_SERVICE_EXTENSIONS = {
     'xchain-indexer': {
         ORACLE_VM_ROUND_WINDOW: indexerGateRegistry.copy('protocol/constants.ORACLE_VM_ROUND_WINDOW'),
         ORACLE_VM_MAX_ROWS: indexerGateRegistry.copy('protocol/constants.ORACLE_VM_MAX_ROWS'),
+        ORDER_EXPIRY_MAX_PER_BLOCK: indexerGateRegistry.copy('protocol/constants.ORDER_EXPIRY_MAX_PER_BLOCK'),
     },
 }
 
