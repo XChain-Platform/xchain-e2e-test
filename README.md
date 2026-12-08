@@ -18,7 +18,7 @@ End-to-end Mocha test suite for the XChain Platform. Exercises the full platform
 
 ## Features
 
-- **27 ACTION test suites:** ISSUE (V0-V5), SEND (V0-V3), MINT, DESTROY, ORDER, DISPENSER, SWAP, DIVIDEND, AIRDROP, FILE, MESSAGE, BROADCAST, ADDRESS, LINK, LIST, CALLBACK, BATCH, SWEEP, SLEEP, COINPAY, STAKE, DEPLOY, EXECUTE, DEPOSIT, WITHDRAW
+- **33 ACTION test suites:** ADDRESS, AIRDROP, ATTEST, BATCH, BROADCAST, CALLBACK, COINPAY, COLLECT, DELEGATE, DEPLOY, DEPOSIT, DESTROY, DISPENSER, DIVIDEND, EXECUTE, FILE, ISSUE, LINK, LIST, MESSAGE, MINT, ORDER, PRICE, ROLLCALL, SEND, SLASH, SLEEP, STAKE, SWAP, SWEEP, UNSTAKE, WITHDRAW, XBRIDGE
 - **Full transaction lifecycle:** BIP39/BIP32 wallet generation, regtest funding, PSBT construction, signing, broadcast, mining, indexer verification
 - **7 service connectors:** BlockchainConnector, XChainUtxoTrackerConnector, XChainEncoderConnector, XChainIndexerConnector, XChainHubConnector, RegtestMinerConnector, and MariaDB Database class
 - **Hub auto-discovery:** falls back to xchain-hub for service endpoint resolution when env vars are not set
