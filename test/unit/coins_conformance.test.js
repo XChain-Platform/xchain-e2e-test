@@ -31,6 +31,7 @@
 const assert = require('assert');
 const fs     = require('fs');
 const path   = require('path');
+const proxyquire = require('proxyquire').noCallThru();
 
 const coins = require('../../src/coins');
 const { CONSENSUS_CONFIG_PIN } = require('../../src/coins/consensus_pin.js');
@@ -48,7 +49,9 @@ describe('coin-registry conformance (vendored copy) @regression', function(){
     describe('pin == consensusHash over the vendored files', function(){
         for(const net of coins.NETWORKS){
             const pin = CONSENSUS_CONFIG_PIN[net];
-            if(pin === null || pin === undefined) continue; // pre-arm (mainnet)
+            it(`${net} pins cover every shipped coin`, function(){
+                assert.deepStrictEqual(Object.keys(pin).sort(), coins.ALLOWED_COINS.slice().sort());
+            });
             for(const tick of coins.ALLOWED_COINS){
                 it(`${tick}/${net} vendored pin matches the vendored consensusHash`, function(){
                     // Require every coin pinned on an armed network, as the canonical hub pin test does.
@@ -58,7 +61,29 @@ describe('coin-registry conformance (vendored copy) @regression', function(){
             }
         }
         it('verifyConsensusPin passes for every network on the vendored bundle', function(){
-            for(const net of coins.NETWORKS) coins.verifyConsensusPin(net);
+            for(const net of coins.NETWORKS)
+                assert.deepStrictEqual(coins.verifyConsensusPin(net), { ok: true, skipped: false });
+        });
+
+        describe('mainnet boot verification', function(){
+            it('accepts the shipped coin files without skipping verification', function(){
+                assert.deepStrictEqual(coins.verifyConsensusPin('mainnet'), { ok: true, skipped: false });
+            });
+
+            for(const tick of coins.ALLOWED_COINS){
+                it(`refuses a tampered ${tick} mainnet consensus subset`, function(){
+                    const bundled = require(`../../src/coins/${tick}.js`);
+                    const tampered = JSON.parse(JSON.stringify(bundled));
+                    tampered.networks.mainnet.firstBlock += 1;
+                    const bootCoins = proxyquire('../../src/coins', {
+                        [`./${tick}.js`]: tampered,
+                    });
+                    assert.throws(
+                        () => bootCoins.verifyConsensusPin('mainnet'),
+                        new RegExp(`CONSENSUS CONFIG PIN MISMATCH for ${tick}/mainnet`),
+                    );
+                });
+            }
         });
     });
 

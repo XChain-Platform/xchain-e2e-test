@@ -181,11 +181,11 @@ sync_coins_check() { (cd "$SIB" && "xchain-hub/bin/sync-coins.sh" --check --only
 run_tier "drift: coin-registry byte-identity" sync_coins_check
 run_tier "drift: coin consensus-pin conformance" node -e '
   const coins = require("./src/coins");
-  for (const net of ["testnet", "regtest"]) {
+  for (const net of ["mainnet", "testnet", "regtest"]) {
     const res = coins.verifyConsensusPin(net);
     if (res && res.skipped) throw new Error("consensus pin unexpectedly unarmed for " + net);
   }
-  console.log("consensus pin conformance OK (testnet, regtest)");
+  console.log("consensus pin conformance OK (mainnet, testnet, regtest)");
 '
 
 # --- local-only: the rest of `npm run ci` (no GitHub job runs these) --------
