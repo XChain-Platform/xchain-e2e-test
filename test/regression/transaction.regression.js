@@ -43,9 +43,9 @@ function buildMinimalPsbt(privKeyBuf) {
     psbt.addInput({
         hash: 'a'.repeat(64),
         index: 0,
-        witnessUtxo: { script: p2wpkh.output, value: 100000 }
+        witnessUtxo: { script: p2wpkh.output, value: 100000n }
     })
-    psbt.addOutput({ address: p2wpkh.address, value: 90000 })
+    psbt.addOutput({ address: p2wpkh.address, value: 90000n })
     return { psbt: psbt.toHex(), encoding: 'OP_RETURN' }
 }
 

@@ -57,8 +57,8 @@ describe('[regression:p0] Crypto & Wallet Management', function () {
     it('[regression:p0] R-CRYP-003: getNewAddress derives valid BIP32 address for BTC regtest', async function () {
         const result = await cryptoHelper.getNewAddress('alice', 'bitcoin', 'regtest')
         assert.ok(typeof result.mnemonic === 'string', 'mnemonic should be a string')
-        assert.ok(Buffer.isBuffer(result.privateKey), 'privateKey should be a Buffer')
-        assert.ok(Buffer.isBuffer(result.publicKey), 'publicKey should be a Buffer')
+        assert.ok(result.privateKey instanceof Uint8Array, 'privateKey should be a Uint8Array')
+        assert.ok(result.publicKey instanceof Uint8Array, 'publicKey should be a Uint8Array')
         assert.ok(typeof result.address === 'string', 'address should be a string')
         assert.ok(result.address.length > 0, 'address should not be empty')
 
@@ -121,9 +121,11 @@ describe('[regression:p0] Crypto & Wallet Management', function () {
         const result = await cryptoHelper.getNewAddress('teardown-test', 'bitcoin', 'regtest')
         const wallet = global.wallets['teardown-test']
 
-        if (wallet.seed && Buffer.isBuffer(wallet.seed)) wallet.seed.fill(0)
+        assert.ok(wallet.seed instanceof Uint8Array, 'seed should be mutable bytes')
+        wallet.seed.fill(0)
         for (const addr of wallet.addresses) {
-            if (addr.privateKey && Buffer.isBuffer(addr.privateKey)) addr.privateKey.fill(0)
+            assert.ok(addr.privateKey instanceof Uint8Array, 'privateKey should be mutable bytes')
+            addr.privateKey.fill(0)
         }
 
         // Verify zeroed
