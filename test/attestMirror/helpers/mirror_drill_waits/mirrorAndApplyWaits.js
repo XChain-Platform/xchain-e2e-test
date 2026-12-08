@@ -60,20 +60,29 @@ function venueTipProbe (venue, indexerIndex) {
 }
 
 /**
- * The same probe for an indexer this process did not start: the STANDING one.
+ * The same probe for the stack indexer this process did not start.
  *
  * Exported beside the venue probe because the wedge is a property of the chain
  * rather than of any one node, so a drill waiting on a row in the standing
  * indexer's database (every `indexerDatabase.waitForX`) is stalled by it too, and
  * a drill that has no venue yet, or none at all, still needs the remedy.
  *
+ * The active stack may be an isolated stack on shifted ports, so its dedicated
+ * BTC indexer port wins over the published standing default. The generic indexer
+ * port belongs to the active rail and is a BTC target only during a BTC run.
+ *
  * `/status` answers 200 when healthy and 503 when degraded, and BOTH carry the
  * counters, so a degraded node still reports its own wedge rather than reading as
  * unreachable.
  */
-function standingTipProbe (apiPort) {
-    const axios = require('axios')
-    const port = Number(apiPort) || 3024
+function standingTipProbe (apiPort, deps) {
+    const d = deps || {}
+    const axios = d.axios || require('axios')
+    const env = d.env || process.env
+    const coin = String(env.COIN || 'bitcoin').toLowerCase()
+    const btcRun = coin === 'bitcoin' || coin === 'btc'
+    const port = Number(apiPort || env.BTC_INDEXER_API_PORT ||
+        (btcRun ? env.INDEXER_API_PORT : undefined)) || 3024
     return async () => {
         const res = await axios.get('http://127.0.0.1:' + port + '/status',
             { timeout: 10_000, validateStatus: () => true })
