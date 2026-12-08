@@ -22,10 +22,11 @@
  * entry only, so on the LTC indexer it binds by the LEGACY time rule alone
  * (section 5.5: a map that never named this chain is a legacy row on it).
  *
- * ARMED ON EVERY INDEXER, hubs left inert: the rows are inert (unsigned, never
- * appliable) and injected, so no producer stamps anything; the height watermark
- * the hubs publish is not gated by their arming. The hubs are handed the standing
- * LTC indexer's URL (secondCoinHubEnv) so `heights[table].LTC` exists at all.
+ * ARMED ON EVERY INDEXER, mirror-admission inert on the hubs: the joined rows are
+ * unsigned and never appliable, so no producer stamps them. The venue hub identities
+ * are staked with the chain helper so the product snapshot-checkpoint engine can sign
+ * the real stake-derived capability snapshot. The hubs also receive the standing LTC
+ * indexer's URL (secondCoinHubEnv) so `heights[table].LTC` exists at all.
  *
  * The `unit` describe drives the same row shapes through the fixture's binding rule
  * off the rail: `--grep unit`. The live describe needs the rail's BTC and LTC
@@ -43,6 +44,9 @@ const drive = require('../helpers/barrierFamilyDrive')
 const { createRail, withRail } = require('../../helpers/chainRail')
 const { attachedCoinVenueOpts, secondCoinHubEnv } = require('../../helpers/attestMirrorVenue')
 const { diffStateHashes, queryDb, until } = require('../helpers/mirrorDrillWaits')
+const cryptoHelper = require('../../helpers/core/cryptoHelper')
+const gasHelper = require('../../helpers/gasHelper')
+const stakeHelper = require('../../helpers/stakeHelper')
 
 const BUILD_ROOT = path.resolve(__dirname, '..', '..', '..', '..')
 const { HUB_SCHEMA_VERSION } = require(path.join(BUILD_ROOT, 'xchain-indexer', 'src', 'hub', 'hub_schema_version.js'))
@@ -58,6 +62,7 @@ const ARMED = [0, 1]
 // three LTC blocks (three only when two would land on the BTC entry's number).
 const BTC_STEPS = 1
 const LTC_STEPS_MIN = 2
+const HUB_STAKE = '15000.00000000'
 
 /**
  * The two-entry map: BTC's entry one past its tip, LTC's two past its tip, or three when
@@ -146,6 +151,7 @@ describe('BF8: the non-BTC leg, one BTC/LTC match bound at each chain\'s own ent
 
   it('binds the two-entry row on BTC at its BTC entry and on LTC at its LTC entry, at different wall-clock instants', async function () {
     await bindOnBtc(ctx)
+    ctx.snapshotCheckpoint = await waitForSnapshotCheckpoint(ctx)
     await bindOnLtc(ctx)
     await assertEntriesDiffer(ctx)
   })
@@ -168,10 +174,14 @@ async function bootBothCoins (ctx) {
   ctx.ltc = await createRail(SECOND_COIN, 'regtest')
   const ltcIndexerUrl = 'http://' + ctx.ltc.host + ':' + ctx.ltc.ports.indexer
   const up = await drive.bootFamilyVenue({
-    label: 'bf8', repoRoot: BUILD_ROOT, armed: ARMED, venue: { freshIndexers: true, hubExtraEnv: secondCoinHubEnv(LTC, ltcIndexerUrl) },
+    label: 'bf8', repoRoot: BUILD_ROOT, armed: ARMED,
+    venue: { freshIndexers: true, hubExtraEnv: Object.assign(secondCoinHubEnv(LTC, ltcIndexerUrl), {
+      CHECKPOINT_POLL_MS: '1000', CHECKPOINT_ROUND_TIMEOUT_MS: '5000',
+    }) },
   })
   Object.assign(ctx, { venue: up.venue, btc: up.btc, evidence: up.evidence })
   assert.deepStrictEqual(Object.keys(ctx.venue.indexerEnv).map(Number), ARMED, 'both BTC indexers must be armed')
+  await stakeVenueHubs(ctx)
   // The LTC indexers clone the standing LTC ledger, so they arm at LTC's own crossing, with
   // LTC's miner held from that read until the venue's clone is taken.
   const ltcMiner = await drive.holdMinerForCrossing(ctx.ltc, true, 'bf8ltc')
@@ -185,6 +195,35 @@ async function bootBothCoins (ctx) {
   await drive.levelIndexers(ctx.ltcVenue)
   const btcFollows = ctx.venue.indexers.map((ix) => ix.followsHub)
   assert.deepStrictEqual(ctx.ltcVenue.indexers.map((ix) => ix.followsHub), btcFollows, 'each LTC indexer must follow the hub its BTC twin follows')
+}
+
+async function settleRail (rail) {
+  await rail.globals.utxoTrackerConnector.quiesce({
+    timeoutMs: 2 * 60 * 1000, pollMs: 250, regtestMiner: rail.globals.regtestMinerConnector,
+  })
+}
+
+// Stake the exact signing identities already running in the venue hubs. One generic
+// on-chain stake qualifies each key for both cross_chain and oracle_publish snapshots.
+async function stakeVenueHubs (ctx) {
+  await withRail(ctx.btc, async () => {
+    const identities = ctx.venue.identities()
+    assert.strictEqual(identities.length, ctx.venue.hubs.length, 'every venue hub needs its signing identity')
+    for (const [index, identity] of identities.entries()) {
+      const address = await cryptoHelper.getNewFundedAddress(
+        'bf8-checkpoint-' + index, BTC, 'regtest', null, 'legacy', 0, 0.02)
+      await settleRail(ctx.btc)
+      await gasHelper.ensureGasBalance(address, '20000')
+      await settleRail(ctx.btc)
+      const result = await stakeHelper.sendStakeV1(
+        address, HUB_STAKE, identity.pubkeyHex, identity.privkeyHex)
+      assert.strictEqual(result.stake.status, 'valid', 'venue hub ' + index + ' stake is ' + result.stake.status)
+    }
+    await ctx.btc.globals.regtestMinerConnector.generateBlocks(stakeHelper.ATTESTATION_STAKE_VISIBLE_BLOCKS)
+    await settleRail(ctx.btc)
+  })
+  await drive.levelIndexers(ctx.venue)
+  console.log('BF8 staked ' + ctx.venue.hubs.length + ' venue hub signing identities at ' + HUB_STAKE)
 }
 
 // Build and start the attached LTC venue; runs inside the LTC rail switch.
@@ -225,6 +264,7 @@ async function seedRows (ctx) {
   for (const i of ARMED) {
     await drive.waitForMirrorRows(ctx.venue, i, TABLE, 2)
     await drive.waitForMirrorRows(ctx.ltcVenue, i, TABLE, 2)
+    await drive.waitForMirrorRows(ctx.ltcVenue, i, 'capability_snapshots', snapshots.length)
   }
   const hubSnap = await ctx.venue.hubSnapshot(ctx.venue.indexers[0].followsHub)
   assert.strictEqual(Number(hubSnap.schema_version), HUB_SCHEMA_VERSION, 'the schema axis must not vary here')
@@ -235,6 +275,17 @@ async function seedRows (ctx) {
   }
   console.log('BF8 seeded A=' + ctx.keys.A + ' map ' + JSON.stringify(ctx.plan) + ' and N=' + ctx.keys.N +
     ' map {BTC:' + ctx.plan[BTC] + '} with effective_time ' + (now - 10) + '; tips BTC ' + btcTip + ', LTC ' + ltcTip)
+}
+
+async function waitForSnapshotCheckpoint (ctx) {
+  const hubs = ctx.ltcVenue.indexers.map((ix) => ix.followsHub)
+  const checkpoint = await drive.waitForSignedSnapshotCheckpoints(
+    ctx.venue, ctx.plan[BTC], hubs, 5 * 60 * 1000)
+  assert.strictEqual(checkpoint.checkpoints.length, new Set(hubs).size,
+    'not every hub followed by an LTC mirror stored the checkpoint')
+  console.log('BF8 product snapshot checkpoint: snapshot ' + ctx.plan[BTC] +
+    ' signed at BTC block ' + checkpoint.blockIndex + ' on ' + checkpoint.checkpoints.length + ' hub(s)')
+  return checkpoint
 }
 
 async function bindOnBtc (ctx) {

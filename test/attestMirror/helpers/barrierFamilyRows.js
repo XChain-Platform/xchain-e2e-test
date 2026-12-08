@@ -506,6 +506,18 @@ function enumerationClassFaults (walk, ladderByReason, stampS, skip) {
 
 const HOLD_CLASSES = ['barrier_defer', 'wedged']
 
+function nullClockStallFaults (snapshot, reason) {
+    const s = snapshot || {}
+    const faults = []
+    if (!HOLD_CLASSES.includes(s.stallClass)) {
+        faults.push('stallClass ' + s.stallClass + ' is not barrier_defer or wedged')
+    }
+    if (s.stallReason !== reason) faults.push('stallReason ' + s.stallReason + ' is not ' + reason)
+    if (s.stallClearsAt !== null) faults.push('stallClearsAt ' + s.stallClearsAt + ' is not null')
+    if (s.atProcessableTip !== false) faults.push('atProcessableTip ' + s.atProcessableTip + ' is not false')
+    return faults
+}
+
 /**
  * What BF1 may assert about the members that publish a NULL clear instant, because forward-
  * stamped content or a certified empty mirror can open them at any time (xchain-indexer
@@ -775,6 +787,7 @@ module.exports = {
     ladderReasons,
     inLoopOrder,
     enumerationClassFaults,
+    nullClockStallFaults,
     nullClockFaults,
     admissionHeightShortfalls,
     describeShortfall,

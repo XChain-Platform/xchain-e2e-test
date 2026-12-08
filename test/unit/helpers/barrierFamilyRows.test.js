@@ -248,6 +248,34 @@ describe('barrierFamilyRows: BF1 judges the null-clock members from the walk', (
     })
 })
 
+describe('barrierFamilyRows: a single null-clock hold keeps its real barrier facts', () => {
+    const held = {
+        stallClass: 'barrier_defer', stallReason: 'match_sync_barrier',
+        stallClearsAt: null, atProcessableTip: false,
+    }
+
+    it('accepts a match barrier defer or wedge with no clear instant', () => {
+        assert.deepStrictEqual(rows.nullClockStallFaults(held, 'match_sync_barrier'), [])
+        assert.deepStrictEqual(rows.nullClockStallFaults(
+            Object.assign({}, held, { stallClass: 'wedged' }), 'match_sync_barrier'), [])
+    })
+
+    it('rejects the stale future-wait reading and each lost surface fact', () => {
+        const stale = Object.assign({}, held, {
+            stallClass: 'future_block_wait', stallClearsAt: 123, atProcessableTip: true,
+        })
+        assert.deepStrictEqual(rows.nullClockStallFaults(stale, 'match_sync_barrier'), [
+            'stallClass future_block_wait is not barrier_defer or wedged',
+            'stallClearsAt 123 is not null',
+            'atProcessableTip true is not false',
+        ])
+        assert.deepStrictEqual(rows.nullClockStallFaults(
+            Object.assign({}, held, { stallReason: 'call_sync_barrier' }), 'match_sync_barrier'), [
+            'stallReason call_sync_barrier is not match_sync_barrier',
+        ])
+    })
+})
+
 describe('barrierFamilyRows: the heights a drill block needs before it is mined', () => {
     const MARGINS = { cross_chain_matches: 4, attestation_responses: 1, anchor_reward_attestations: 144 }
     const marginOf = (t) => MARGINS[t]

@@ -128,9 +128,12 @@ async function assertDivergence (ctx) {
     assert.ok(armed.s.heights && Object.keys(armed.s.heights).length > 0, 'the hub published no heights map; arming bound on nothing')
     // A one-shot statusSnapshot read here races indexer 188b08af's per-pass stall reset: the
     // node can report between passes with the prior stallClass already cleared. Poll instead.
-    const inertNow = await drive.waitForStatus(ctx.venue, INERT, (s) => s.stallClass === 'future_block_wait', 90 * 1000)
-    assert.ok(inertNow.ok, 'the inert node never reported future_block_wait: ' + JSON.stringify(inertNow.s) +
+    const inertNow = await drive.waitForStatus(ctx.venue, INERT,
+        (s) => rows.nullClockStallFaults(s, 'match_sync_barrier').length === 0, 90 * 1000)
+    assert.ok(inertNow.ok, 'the inert node never reported the null-clock match barrier hold: ' + JSON.stringify(inertNow.s) +
         '\n' + ctx.venue.logTail('indexer' + INERT))
+    assert.deepStrictEqual(rows.nullClockStallFaults(inertNow.s, 'match_sync_barrier'), [],
+        'the inert node lost a match barrier surface fact: ' + JSON.stringify(inertNow.s))
     assert.strictEqual(inertNow.s.height, ctx.B - 1, 'the inert node committed the future-stamped block early: ' + JSON.stringify(inertNow.s) +
         '\n' + ctx.venue.logTail('indexer' + INERT))
     const t = ctx.blocks.B.blockTime

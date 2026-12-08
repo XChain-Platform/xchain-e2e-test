@@ -33,6 +33,7 @@ const XChainIndexerConnector = require('../../../src/XChainIndexerConnector.js')
 const fixture = require('./barrierFamilyFixture')
 const rows = require('./barrierFamilyRows')
 const { resolveVenueBasePort } = require('../../helpers/attestMirrorVenue')
+const { loadHubModule } = require('../../helpers/multiValidatorHubHelper')
 const { claimLegIsolation, claimOfflineSuite, PORT_WINDOW_SPAN } = require('./attestMirrorVenue')
 
 const LEVEL_TIMEOUT_MS = 25 * 60 * 1000
@@ -309,6 +310,62 @@ function stakeWeightsAt (venue, i) {
         }
         return answer.validators
     }
+}
+
+function snapshotCheckpointFaults (row, expected) {
+    const faults = []
+    const want = expected || {}
+    if (!row || typeof row !== 'object') return ['snapshot checkpoint row is absent']
+    if (row.chain !== 'BTC') faults.push('snapshot checkpoint chain ' + row.chain + ' is not BTC')
+    if (row.network !== want.network) faults.push('snapshot checkpoint network ' + row.network + ' is not ' + want.network)
+    if (Number(row.block_index) !== Number(want.blockIndex)) {
+        faults.push('snapshot checkpoint block ' + row.block_index + ' is not ' + want.blockIndex)
+    }
+    let signatures
+    try { signatures = JSON.parse(row.validator_signatures) } catch (e) { signatures = null }
+    if (!Array.isArray(signatures) || signatures.length === 0) return faults.concat('snapshot checkpoint has no signatures')
+    const allowed = new Set((want.pubkeys || []).map((key) => String(key).toLowerCase()))
+    const ValidatorIdentity = loadHubModule('src/validators/identity.js')
+    const checkpoint = Object.assign({}, row, {
+        block_index: Number(row.block_index), state_root_version: Number(row.state_root_version),
+    })
+    const canonical = loadHubModule('src/consensus/snapshot_checkpoint/canonical.js')
+        .snapshotCheckpointCanonical(checkpoint)
+    for (const [index, signature] of signatures.entries()) {
+        const pubkey = String(signature && signature.pubkey || '').toLowerCase()
+        if (!allowed.has(pubkey)) faults.push('snapshot checkpoint signer ' + pubkey + ' is not a venue hub')
+        if (!ValidatorIdentity.verify(canonical, signature && signature.sig, pubkey)) {
+            faults.push('snapshot checkpoint signature ' + index + ' does not verify')
+        }
+    }
+    return faults
+}
+
+async function waitForSignedSnapshotCheckpoints (venue, snapshotBlock, hubIndexes, timeoutMs) {
+    const srb = loadHubModule('src/consensus/snapshot_reorg_buffer.js')
+    const blockIndex = srb.buriedSnapshotBlock(snapshotBlock, venue.network)
+    const expected = { network: venue.network, blockIndex, pubkeys: venue.getPubkeys() }
+    const indexes = [...new Set(hubIndexes || venue.indexers.map((ix) => ix.followsHub))]
+    const checkpoints = []
+    for (const index of indexes) {
+        const hub = venue.hubs[index]
+        assert.ok(hub && hub.dbName, 'barrierFamilyDrive: no checkpoint hub ' + index)
+        const got = await until(async () => {
+            try {
+                const found = await queryDb(venue, hub.dbName,
+                    'SELECT chain, network, block_index, block_hash, state_root, state_root_version, validator_signatures ' +
+                    'FROM snapshot_checkpoints WHERE chain = ? AND network = ? AND block_index = ? AND invalidated_at IS NULL',
+                    ['BTC', venue.network, blockIndex])
+                const row = found[0] || null
+                const faults = snapshotCheckpointFaults(row, expected)
+                return { ok: faults.length === 0, row, faults }
+            } catch (e) { return { ok: false, error: String(e && e.message) } }
+        }, timeoutMs || 5 * 60 * 1000, POLL_MS)
+        assert.ok(got.ok, 'hub ' + index + ' never stored a signed snapshot checkpoint for ' + snapshotBlock +
+            ' at BTC ' + blockIndex + ': ' + JSON.stringify(got.faults || got.error))
+        checkpoints.push(got.row)
+    }
+    return { blockIndex, checkpoints }
 }
 
 /** Poll `/status` of indexer `i` until `pred(snapshot)` holds; returns the last snapshot either way. */
@@ -818,6 +875,8 @@ module.exports = {
     railCrossingArmHeight,
     resolveArmHeight,
     holdMinerForCrossing,
+    snapshotCheckpointFaults,
+    waitForSignedSnapshotCheckpoints,
     bootFamilyVenue,
     claimLegIsolation,
     claimOfflineSuite,
