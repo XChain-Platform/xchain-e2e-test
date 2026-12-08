@@ -40,6 +40,17 @@ const T = 1788494058
 const GRACE_S = 120
 const MARGIN_S = 64800
 
+// The per-table drain state of a mirror that has certified no table, read by the indexer's
+// own predicates: the global stream watermark alone then stands.
+function uncertifiedTables () {
+    return {
+        tableWatermark: watermarks.tableWatermark,
+        tableCertifiedOnCurrentConnection: watermarks.tableCertifiedOnCurrentConnection,
+        ['_wsEpoch']: 0, ['_selectorRevision']: 0, ['_bootstrapDrained']: false,
+        ['_tableDrainEpochs']: {}, ['_tableDrainRevisions']: {}, ['_tableWatermarks']: {},
+    }
+}
+
 // The mirror client as the anchor-attest member sees it, inert: no height entry can
 // satisfy it and the clock form alone decides.
 function inertStub (watermark) {
@@ -48,6 +59,7 @@ function inertStub (watermark) {
         coin: 'BTC', network: 'regtest', heightWatermarks: {}, ['_heightShortfalls']: {},
         admissionChain: () => 'BTC', admissionActiveAt: () => false,
         publishedHeight: watermarks.publishedHeight, heightSatisfied: watermarks.heightSatisfied,
+        attestTableWatermark: attest.attestTableWatermark, ...uncertifiedTables(),
     }
 }
 

@@ -26,7 +26,8 @@ const { encode: wifEncode } = require('wif');
 
 const cryptoHelper = require('../core/cryptoHelper');
 const CryptoNetworks = require('../../../src/crypto_networks');
-const { MultiValidatorHub, ValidatorIdentity, loadHubModule, resolveHubFile } = require('../multiValidatorHubHelper');
+const { MultiValidatorHub, ValidatorIdentity, loadHubModule } = require('../multiValidatorHubHelper');
+const { stageSignerFiles } = require('../core/staged_signer');
 const { startDisposableHubDb } = require('../disposableHubDb');
 const { seedWeightSnapshot } = require('../seededWeightSnapshot');
 const { anchorPayloadVersion } = require('../anchorVersionHelper');
@@ -140,15 +141,7 @@ class UnarmedAnchorSeed {
 
     stageProductionSigner(addressInfo){
         this.signerDir = path.join(os.tmpdir(), 'xchain-anchor-fold-af4-signer-' + process.pid);
-        fs.rmSync(this.signerDir, { recursive: true, force: true });
-        fs.mkdirSync(path.join(this.signerDir, 'node_modules'), { recursive: true });
-        fs.copyFileSync(resolveHubFile('examples/doge-signer.example.js'), path.join(this.signerDir, 'signer.js'));
-        for(const dependency of ['xchain-sdk', 'dotenv']){
-            let target;
-            try { target = path.dirname(require.resolve(dependency + '/package.json')); }
-            catch(internal){ target = path.resolve(__dirname, '../../../../', dependency); }
-            fs.symlinkSync(target, path.join(this.signerDir, 'node_modules', dependency), 'dir');
-        }
+        stageSignerFiles(this.signerDir);
         const network = CryptoNetworks.getBitcoinJsNetwork(COIN + '-' + NETWORK);
         process.env.DOGE_NETWORK = COIN + '-' + NETWORK;
         process.env.DOGE_ADDRESS = addressInfo.address;

@@ -21,9 +21,9 @@ const Database = require('../../../src/db');
 const {
     MultiValidatorHub,
     ValidatorIdentity,
-    loadHubModule,
-    resolveHubFile
+    loadHubModule
 } = require('../../helpers/multiValidatorHubHelper');
+const { stageSignerFiles } = require('../../helpers/core/staged_signer');
 const { startDisposableHubDb } = require('../../helpers/disposableHubDb');
 const { corruptFinalChunk } = require('../../helpers/anchor_fold/corrupt_final_chunk');
 const { statusesForAction } = require('../../helpers/anchor_fold/action_row_statuses');
@@ -83,22 +83,9 @@ async function closeIndexerDb(){
     await owned.pool.end();
 }
 
-function signerDependencyPath(dep){
-    try { return path.dirname(require.resolve(dep + '/package.json')); }
-    catch(error){
-        const target = path.resolve(__dirname, '../../../../', dep);
-        if(!fs.existsSync(target)) throw error;
-        return target;
-    }
-}
-
 function stageProductionSigner(addressInfo){
     signerDir = path.join(require('os').tmpdir(), 'xchain-anchor-fold-crc-signer-' + process.pid);
-    fs.rmSync(signerDir, { recursive: true, force: true });
-    fs.mkdirSync(path.join(signerDir, 'node_modules'), { recursive: true });
-    fs.copyFileSync(resolveHubFile('examples/doge-signer.example.js'), path.join(signerDir, 'signer.js'));
-    for(const dep of ['xchain-sdk', 'dotenv'])
-        fs.symlinkSync(signerDependencyPath(dep), path.join(signerDir, 'node_modules', dep), 'dir');
+    stageSignerFiles(signerDir);
 
     const network = CryptoNetworks.getBitcoinJsNetwork(COIN + '-' + NETWORK);
     process.env.DOGE_NETWORK = COIN + '-' + NETWORK;

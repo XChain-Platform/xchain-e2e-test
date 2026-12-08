@@ -102,7 +102,12 @@ function mirrorStub (heights, active) {
         admissionChain: () => 'BTC', admissionActiveAt: () => !!active,
         publishedHeight: watermarks.publishedHeight, heightSatisfied: watermarks.heightSatisfied,
         admissionStreamSatisfied: watermarks.admissionStreamSatisfied,
-        matchBootstrapped: true, matchSyncTimestamp: T - 1, streamWatermark: T, matchWatermarkGraceS: 120,
+        matchBootstrapped: true, matchSyncTimestamp: T - 1, matchCoveredTimestamp: T - 1, streamWatermark: T, matchWatermarkGraceS: 120,
+        tableWatermark: watermarks.tableWatermark,
+        tableCertifiedOnCurrentConnection: watermarks.tableCertifiedOnCurrentConnection,
+        // A full drain on this connection, so every table reads the global stream watermark.
+        ['_wsEpoch']: 0, ['_selectorRevision']: 0, ['_bootstrapDrained']: true,
+        ['_tableDrainEpochs']: {}, ['_tableDrainRevisions']: {}, ['_tableWatermarks']: {},
     }
 }
 
@@ -135,7 +140,7 @@ describe('BF4 unit: below the activation every predicate is today\'s form, above
     it('unit: below the activation the match member is the legacy clock form over the same matrix', function () {
         for (const heights of [undefined, {}, { [TABLE]: { BTC: B - 1 } }, { [TABLE]: { BTC: 0 } }]) {
             const inert = mirrorStub(heights, false)
-            // Legacy: content escape (max effective_time >= t(B)), else watermark >= t(B) + grace.
+            // Legacy: content escape (covered time >= t(B)), else watermark >= t(B) + grace.
             const escapedByContent = members.matchSyncSatisfied.call(inert, T - 1, B)
             assert.strictEqual(escapedByContent, true,
                 assertionMessage('content escape=true at t(B)=max effective_time+1', escapedByContent, 'the BF4 legacy member predicate'))

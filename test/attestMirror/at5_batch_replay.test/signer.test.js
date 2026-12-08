@@ -17,7 +17,6 @@
 // The DOGE publisher's wallet and reference signer, staged by the drill itself.
 
 const assert = require('assert')
-const fs = require('fs')
 const os = require('os')
 const path = require('path')
 const crypto = require('crypto')
@@ -26,6 +25,7 @@ const { encode: wifEncode } = require('wif')
 const chainRail = require('../../helpers/chainRail')
 const cryptoHelper = require('../../helpers/core/cryptoHelper')
 const { loadHubModule } = require('../../helpers/multiValidatorHubHelper')
+const { stageSignerFiles } = require('../../helpers/core/staged_signer')
 const { withWedgeClear } = require('../helpers/mirrorDrillFixture')
 const CryptoNetworks = require('../../../src/crypto_networks.js')
 const { PUBLISHER_FUND_DOGE, PUBLISHER_FUND_OUTPUTS, DOGE_ENCODER_PORT } = require('./config.test.js')
@@ -45,7 +45,7 @@ const { PUBLISHER_FUND_DOGE, PUBLISHER_FUND_OUTPUTS, DOGE_ENCODER_PORT } = requi
  *   - `HUB_SIGNER_MODULE` IS A PATH, and this venue spawns hubs as processes with
  *     an environment this file constructs, not as containers with a mounted
  *     operator directory. The module it points at is the one the hub repo SHIPS as
- *     its reference signer, copied into a temp directory with the two packages it
+ *     its reference signer, copied into a temp directory with the packages it
  *     requires symlinked in. `test/federation/anchorAcceptance.test.js` has staged
  *     it exactly this way for the ANCHOR rail all along.
  *   - `DOGE_ENCODER_URL` IS A VENUE COORDINATE, pinned at 3123 in `chainRail`.
@@ -102,25 +102,9 @@ function stageSignerDir () {
     // The reference signer, staged the way an operator installs it. os.tmpdir()
     // rather than the checkout, because the e2e tree can live on a share where
     // symlink creation is unreliable.
-    const hubRoot = path.resolve(__dirname, '../../../../xchain-hub')
-    const examplePath = path.join(hubRoot, 'examples', 'doge-signer.example.js')
-    assert.ok(fs.existsSync(examplePath),
-        'the hub ships no examples/doge-signer.example.js at ' + examplePath +
-        ', so there is no reference signer to stage')
     const signerDir = path.join(os.tmpdir(),
         'xchain-attest-batch-signer-' + process.pid + '-' + crypto.randomBytes(4).toString('hex'))
-    fs.rmSync(signerDir, { recursive: true, force: true })
-    fs.mkdirSync(path.join(signerDir, 'node_modules'), { recursive: true })
-    fs.copyFileSync(examplePath, path.join(signerDir, 'signer.js'))
-    for (const dep of ['xchain-sdk', 'dotenv']) {
-        let target
-        try { target = path.dirname(require.resolve(dep + '/package.json')) }
-        catch (e) {
-            target = path.resolve(__dirname, '../../../../', dep)
-            assert.ok(fs.existsSync(target), 'cannot resolve ' + dep + ' for the staged signer')
-        }
-        fs.symlinkSync(target, path.join(signerDir, 'node_modules', dep), 'dir')
-    }
+    stageSignerFiles(signerDir)
     return signerDir
 }
 
