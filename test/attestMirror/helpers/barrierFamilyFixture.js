@@ -27,8 +27,10 @@
  *   - the arming lever is the indexer's own regtest resolver, read from the
  *     indexer's registry rather than spelled here, so a renamed env key reddens
  *     the fixture instead of silently leaving every "armed" indexer inert. It
- *     arms at genesis or at a named HEIGHT, and a leg that asserts anything about
- *     a legacy-era row must use the height form (see the crossing note below).
+ *     arms at genesis or at a named HEIGHT. A venue indexer that starts from a
+ *     cloned ledger takes only the height form, since the indexer refuses a gate
+ *     moved below its applied tip, and a leg that asserts anything about a
+ *     legacy-era row needs it too (see the crossing note below).
  *
  * VENUE TRAPS, encoded once (family frontier, "Venue traps the legs must encode"):
  * the oracle quote lives QUOTE_LIFETIME_S and a leg that outlives it misreads a
@@ -57,7 +59,8 @@ const gate = require('../../../../xchain-indexer/src/consensus/gates/mirror_admi
 // The arming lever: the env key the indexer's regtest resolver reads and the value
 // that arms it at height 0 (so a drill block sits above the armed node's threshold
 // and below the inert node's null). A node with NO key is inert, which is today's
-// behaviour byte for byte; the fixture never spells an "inert" value.
+// behaviour byte for byte; the fixture never spells an "inert" value. A cloned ledger
+// takes the crossing form instead (bootFamilyVenue).
 const ARM_ENV   = gate.MIRROR_ADMISSION_REGTEST_ENV
 const ARM_VALUE = 'armed'
 
