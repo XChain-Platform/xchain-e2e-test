@@ -59,6 +59,7 @@ const {
     assertGenesisVerifierIdentities,
     seedGenesisVerifierEnv,
 } = require('../helpers/nodeProofIdentities')
+// Seed verifier identities before hub modules snapshot their bootstrap environment.
 seedGenesisVerifierEnv(process.env)
 
 const cryptoHelper       = require('../helpers/core/cryptoHelper')
@@ -69,16 +70,19 @@ const { MultiValidatorHub, ValidatorIdentity } = require('../helpers/multiValida
 const { requireFederationEnv, assertCleanValidatorSet } = require('../helpers/federationGuards')
 
 // Regtest bitcoind JSON-RPC endpoint (with creds) the FULL hubs answer from.
+// Read process.env because every in-process regtest hub shares this RPC endpoint.
 const COIN_RPC = process.env.FULLNODE_BTC_RPC_URL || ''
 
-// Fixed deterministic Ed25519 seeds for the three validators. The indexer and
-// in-process hubs resolve their eligible-verifier bootstrap from separate
-// FULLNODE_GENESIS_VERIFIERS environments, so the keys cannot be random per run.
-// Seeds 0+1 are the two FULL hubs and genesis verifiers; seed 2 is the LIGHT hub.
-// The isolated-stack driver applies the Compose override before the indexer starts.
+// Fix deterministic Ed25519 seeds for the three validators.
+// Reuse keys because the indexer and hubs bootstrap from separate environments.
+
+// Assign seeds 0+1 to the FULL hubs and genesis verifiers; assign seed 2 to the LIGHT hub.
+// Apply the Compose override before the indexer starts through the isolated-stack driver.
 
 // Hub v1.0.0 resolves consensus cadence from the coin registry. POLL_MS and
 // COLLECT_MS control local timing; the other values support older checkouts.
+
+// Preserve registry cadence 144/100 so every v1 hub evaluates identical consensus windows.
 const FULLNODE_CFG = {
     CHALLENGE_INTERVAL_BLOCKS:    5,
     CONFIRM_DEPTH:                2,
