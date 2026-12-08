@@ -34,9 +34,9 @@ const CryptoNetworks = require('../../../src/crypto_networks');
 const {
     MultiValidatorHub,
     ValidatorIdentity,
-    loadHubModule,
-    resolveHubFile
+    loadHubModule
 } = require('../../helpers/multiValidatorHubHelper');
+const { stageSignerFiles } = require('../../helpers/core/staged_signer');
 const { startDisposableHubDb } = require('../../helpers/disposableHubDb');
 const { seedWeightSnapshot } = require('../../helpers/seededWeightSnapshot');
 const { parseAnchorV3 } = require('../../helpers/anchor_fold/parse_anchor_v3');
@@ -65,15 +65,7 @@ function restoreManagedEnv(){
 
 function stageProductionSigner(addressInfo){
     signerDir = path.join(os.tmpdir(), 'xchain-anchor-fold-signer-' + process.pid);
-    fs.rmSync(signerDir, { recursive: true, force: true });
-    fs.mkdirSync(path.join(signerDir, 'node_modules'), { recursive: true });
-    fs.copyFileSync(resolveHubFile('examples/doge-signer.example.js'), path.join(signerDir, 'signer.js'));
-    for(const dependency of ['xchain-sdk', 'dotenv']){
-        let target;
-        try { target = path.dirname(require.resolve(dependency + '/package.json')); }
-        catch(internal){ target = path.resolve(__dirname, '../../../', dependency); }
-        fs.symlinkSync(target, path.join(signerDir, 'node_modules', dependency), 'dir');
-    }
+    stageSignerFiles(signerDir);
     const network = CryptoNetworks.getBitcoinJsNetwork(COIN + '-' + NETWORK);
     process.env.DOGE_NETWORK = COIN + '-' + NETWORK;
     process.env.DOGE_ADDRESS = addressInfo.address;

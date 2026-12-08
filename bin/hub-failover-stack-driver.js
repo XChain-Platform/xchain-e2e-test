@@ -13,6 +13,7 @@
 
 const crypto = require('crypto')
 const fs = require('fs')
+const path = require('path')
 const axios = require('axios')
 const WebSocket = require('ws')
 const { minerRpc } = require('../test/helpers/minerRpc')

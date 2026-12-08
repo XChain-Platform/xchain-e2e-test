@@ -130,7 +130,7 @@ describe('BF6: producer precondition, follower bound, parity and drift, as proce
     })
 
     it('digest: the gate is in SHARED_GATES in both repos and the digest is equal across the pair', function () {
-        const ix = runSuite(INDEXER, ['test/unit/consensus/consensus_rules_digest.test.js'], { XCHAIN_REQUIRE_SIBLINGS: '1' }, ['./test/helpers/setup.js'])
+        const ix = runSuite(INDEXER, ['test/unit/consensus/rules_digest/consensus_rules_digest.test.js'], { XCHAIN_REQUIRE_SIBLINGS: '1' }, ['./test/helpers/setup.js'])
         evidence.stats.digestIndexer = assertGreen(ix, 'consensus rules digest (indexer)', [/mirror_admission|SHARED_GATES|digest/i])
         const hub = runSuite(HUB, ['test/unit/consensus/consensus_rules_digest.test.js'], {}, ['./test/setup/index.js'])
         evidence.stats.digestHub = assertGreen(hub, 'consensus rules digest (hub)', [/digest/i])
