@@ -115,6 +115,8 @@
 
 'use strict';
 
+require('../helpers/bridgeFederationSetup').request();
+
 const { installHooks } = require('./anchor_acceptance.test/support/hooks');
 const at1 = require('./anchor_acceptance.test/01_at1_bundle.test');
 const at4 = require('./anchor_acceptance.test/02_at4_read_back.test');

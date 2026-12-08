@@ -6,6 +6,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  ********************************************************************/
 
+require('../../helpers/bridgeFederationSetup').request();
+
 const assert = require('assert');
 const crypto = require('crypto');
 const fs = require('fs');

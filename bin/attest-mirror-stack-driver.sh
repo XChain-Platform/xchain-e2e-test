@@ -49,6 +49,31 @@ bf6_leg=test/attestMirror/barrier_family/bf6_producer_follower_parity.test.js
 nodeproof_leg=test/federation/multi_hub_node_proof.test.js
 nodeproof_override=${repo_root}/test/federation/compose.nodeproof.yml
 
+is_doge_federation_leg() {
+    case "$leg" in
+        test/federation/anchor_acceptance.test.js|\
+        test/federation/anchor_degraded_archive.test.js|\
+        test/federation/anchor_election.test.js|\
+        test/federation/anchor_fold_acceptance.test.js|\
+        test/federation/anchor_fold_falsification.test.js|\
+        test/federation/flag_days/anchor_bundle_order.test.js|\
+        test/federation/flag_days/archive_match_count.test.js) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+configure_doge_federation_hub() {
+    hub_override=${stack_dir}/compose.bridge-hub.yml
+    printf '%s\n' \
+        'services:' \
+        '  hub:' \
+        '    environment:' \
+        '      SIGNING_PRIVKEY_HEX: 0404040404040404040404040404040404040404040404040404040404040404' \
+        '      DOGE_INDEXER_URL: http://doge-indexer:3004' > "$hub_override"
+    docker compose --env-file "${stack_dir}/.env" -p "$project" \
+        -f "${stack_dir}/compose.yml" -f "$hub_override" up -d --wait hub
+}
+
 setup_default_stack() {
     if [ "$leg" = "$nodeproof_leg" ]; then
         COMPOSE_FILE="${ATTEST_MIRROR_STACK_ROOT}/compose.yml:${nodeproof_override}" \
@@ -56,6 +81,7 @@ setup_default_stack() {
         return
     fi
     "${ATTEST_MIRROR_STACK_ROOT}/setup-stack.sh" "$number" "$base"
+    if is_doge_federation_leg; then configure_doge_federation_hub; fi
 }
 
 setup_hub_failover() {

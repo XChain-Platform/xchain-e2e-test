@@ -26,6 +26,16 @@ const BF6 = 'test/attestMirror/barrier_family/bf6_producer_follower_parity.test.
 const NODEPROOF = 'test/federation/multi_hub_node_proof.test.js'
 const NODEPROOF_OVERRIDE = path.join(ROOT, 'test', 'federation', 'compose.nodeproof.yml')
 const { GENESIS_VERIFIERS } = require('../../helpers/nodeProofIdentities')
+const { DOGE_FEDERATION_HUB_SEED } = require('../../helpers/regtestHubIdentity')
+const DOGE_FEDERATION_LEGS = [
+    'test/federation/anchor_acceptance.test.js',
+    'test/federation/anchor_degraded_archive.test.js',
+    'test/federation/anchor_election.test.js',
+    'test/federation/anchor_fold_acceptance.test.js',
+    'test/federation/anchor_fold_falsification.test.js',
+    'test/federation/flag_days/anchor_bundle_order.test.js',
+    'test/federation/flag_days/archive_match_count.test.js',
+]
 const ALLOWED_PORT_ALIASES = new Set([
     ['NODE_HOST_PORT', 'BTC_NODE_HOST_PORT'],
     ['TRACKER_HOST_PORT', 'BTC_TRACKER_HOST_PORT'],
@@ -78,6 +88,7 @@ function fixture () {
     writeExecutable(path.join(root, 'setup-stack.sh'), [
         '#!/bin/sh',
         'printf "setup %s compose=%s\\n" "$*" "${COMPOSE_FILE:-}" >> "$FAKE_DRIVER_LOG"',
+        'mkdir -p "$ATTEST_MIRROR_STACK_ROOT/$FAKE_EXPECTED_PROJECT"',
         '',
     ].join('\n'))
     writeExecutable(path.join(bin, 'sleep'), [
@@ -104,6 +115,8 @@ function fixture () {
         '        fi',
         '        ;;',
         '    volume:rm|rm:-f)',
+        '        ;;',
+        '    compose:*)',
         '        ;;',
         '    *)',
         '        exit 65',
@@ -273,6 +286,37 @@ function registerSeedAndPathTests () {
     })
 }
 
+function registerDogeFederationStackTests () {
+    it('recreates the hub only for the seven DOGE federation stacks', function () {
+        for (const leg of DOGE_FEDERATION_LEGS) {
+            const f = fixture()
+            try {
+                const result = runUp(f, { leg })
+                assert.strictEqual(result.status, 0, result.stderr)
+                const compose = logLines(f).filter(line => line.startsWith('docker compose '))
+                assert.strictEqual(compose.length, 1, leg)
+                assert.match(compose[0], /up -d --wait hub$/)
+                const override = fs.readFileSync(path.join(f.root, 'xca71', 'compose.bridge-hub.yml'), 'utf8')
+                assert.match(override, new RegExp('SIGNING_PRIVKEY_HEX: ' + DOGE_FEDERATION_HUB_SEED))
+                assert.match(override, /DOGE_INDEXER_URL: http:\/\/doge-indexer:3004/)
+            } finally {
+                fs.rmSync(f.root, { recursive: true, force: true })
+            }
+        }
+
+        const ordinary = fixture()
+        try {
+            const result = runUp(ordinary)
+            assert.strictEqual(result.status, 0, result.stderr)
+            assert.strictEqual(logLines(ordinary).filter(line => line.startsWith('docker compose ')).length, 0)
+            assert.strictEqual(fs.existsSync(path.join(
+                ordinary.root, 'xca71', 'compose.bridge-hub.yml')), false)
+        } finally {
+            fs.rmSync(ordinary.root, { recursive: true, force: true })
+        }
+    })
+}
+
 function registerHubFailoverPortTests () {
     const driver = fs.readFileSync(DRIVER, 'utf8')
 
@@ -312,5 +356,6 @@ describe('attest-mirror concrete stack driver', function () {
     registerVolumeSweepTests()
     registerLookupScopeTests()
     registerSeedAndPathTests()
+    registerDogeFederationStackTests()
     registerHubFailoverPortTests()
 })
