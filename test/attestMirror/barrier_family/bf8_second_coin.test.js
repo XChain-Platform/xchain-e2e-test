@@ -172,23 +172,36 @@ async function bootBothCoins (ctx) {
   })
   Object.assign(ctx, { venue: up.venue, btc: up.btc, evidence: up.evidence })
   assert.deepStrictEqual(Object.keys(ctx.venue.indexerEnv).map(Number), ARMED, 'both BTC indexers must be armed')
-  ctx.ltcVenue = await withRail(ctx.ltc, async () => {
-    const built = fixture.buildFamilyVenue({
-      repoRoot: BUILD_ROOT, armed: ARMED, label: 'bf8ltc',
-      venue: { ...attachedCoinVenueOpts(ctx.venue, { coin: SECOND_COIN, indexerCount: 2 }), freshIndexers: true },
-    })
-    assert.strictEqual(built.venue.useEnvDecoderCredential, false, 'the LTC venue must not take the harness decoder credential')
-    assert.strictEqual(built.venue.attachHubs, ctx.venue.hubs, 'the LTC indexers must follow the BTC venue\'s hubs')
-    const ok = await built.venue.start()
-    assert.ok(ok, 'FAILED DRIVE (not a skip): the attached LTC venue did not come up: ' + String(built.venue.unavailable))
-    console.log('BF EVIDENCE ' + JSON.stringify(Object.assign(built.evidence, {
-      decoderCredentialSource: built.venue.decoderCredentialSource, followsHubs: built.venue.indexers.map((ix) => ix.followsHub),
-    })))
-    return built.venue
-  })
+  // The LTC indexers clone the standing LTC ledger, so they arm at LTC's own crossing, with
+  // LTC's miner held from that read until the venue's clone is taken.
+  const ltcMiner = await drive.holdMinerForCrossing(ctx.ltc, true, 'bf8ltc')
+  try {
+    ctx.ltcVenue = await withRail(ctx.ltc, () => startLtcVenue(ctx))
+  } catch (e) {
+    await ltcMiner.releaseAfter(e)
+    throw e
+  }
+  await ltcMiner.release()
   await drive.levelIndexers(ctx.ltcVenue)
   const btcFollows = ctx.venue.indexers.map((ix) => ix.followsHub)
   assert.deepStrictEqual(ctx.ltcVenue.indexers.map((ix) => ix.followsHub), btcFollows, 'each LTC indexer must follow the hub its BTC twin follows')
+}
+
+// Build and start the attached LTC venue; runs inside the LTC rail switch.
+async function startLtcVenue (ctx) {
+  const armHeight = await drive.railCrossingArmHeight(ctx.ltc)
+  const built = fixture.buildFamilyVenue({
+    repoRoot: BUILD_ROOT, armed: ARMED, armHeight, label: 'bf8ltc',
+    venue: { ...attachedCoinVenueOpts(ctx.venue, { coin: SECOND_COIN, indexerCount: 2 }), freshIndexers: true },
+  })
+  assert.strictEqual(built.venue.useEnvDecoderCredential, false, 'the LTC venue must not take the harness decoder credential')
+  assert.strictEqual(built.venue.attachHubs, ctx.venue.hubs, 'the LTC indexers must follow the BTC venue\'s hubs')
+  const ok = await built.venue.start()
+  assert.ok(ok, 'FAILED DRIVE (not a skip): the attached LTC venue did not come up: ' + String(built.venue.unavailable))
+  console.log('BF EVIDENCE ' + JSON.stringify(Object.assign(built.evidence, {
+    decoderCredentialSource: built.venue.decoderCredentialSource, followsHubs: built.venue.indexers.map((ix) => ix.followsHub),
+  })))
+  return built.venue
 }
 
 // Both chains are held from their tip reads to their planned entries (each miner paused BEFORE

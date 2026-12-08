@@ -66,18 +66,69 @@ async function dropLeakedBf5Databases (venue) {
     return stale
 }
 
+// Read `rail`'s tip + 1 before the venue arming at it starts, so the cloned ledger ends below it.
+async function railCrossingArmHeight (rail) {
+    return fixture.crossingArmHeight(Number(await rail.globals.nodeConnector.getBlockCount()))
+}
+
+// Arm a venue at the crossing unless it names a height: its indexers clone the standing node's
+// ledger and inert gate map, and the indexer refuses a gate moved below its applied tip. Only a
+// replayed ledger, parsed from block 0 under the lever, keeps the genesis form.
+function armsAtCrossing (o) {
+    if (o.armHeight !== undefined && o.armHeight !== null) return false
+    const arming = (Array.isArray(o.armed) && o.armed.length > 0) || !!o.armHubs
+    const replayed = !!(o.venue && o.venue.replayChain)
+    return !!o.armAtCrossing || (arming && !replayed)
+}
+
+async function resolveArmHeight (rail, o) {
+    const named = o.armHeight === undefined ? null : o.armHeight
+    if (o.armAtCrossing) assert.strictEqual(named, null, 'bootFamilyVenue: armAtCrossing derives the height; do not also pass armHeight')
+    if (named !== null) return named
+    return armsAtCrossing(o) ? railCrossingArmHeight(rail) : null
+}
+
+/**
+ * Pause `rail`'s miner (when `on`) from a crossing read until the venue's clone is taken, so
+ * the standing ledger the venue copies cannot pass the arm height read before it. `release`
+ * resumes once and is then a no-op; `releaseAfter(error)` resumes on a failure path and only
+ * logs its own failure, so the error that ended the boot is the one that surfaces.
+ */
+async function holdMinerForCrossing (rail, on, label) {
+    const miner = rail.globals.regtestMinerConnector
+    let held = false
+    const tipNow = async () => Number(await rail.globals.nodeConnector.getBlockCount())
+    if (on) {
+        await miner.pauseMining()
+        held = true
+        console.log('BF crossing hold (' + label + '): miner paused at tip ' + await tipNow())
+    }
+    const release = async () => {
+        if (!held) return
+        held = false
+        await miner.resumeMining()
+        console.log('BF crossing hold (' + label + '): miner resumed at tip ' + await tipNow())
+    }
+    const releaseAfter = async (error) => {
+        try { await release() } catch (resumeErr) {
+            console.log('BF crossing hold (' + label + '): resume failed after ' + (error && error.message) + ': ' + (resumeErr && resumeErr.message))
+        }
+    }
+    return { release, releaseAfter }
+}
+
 /**
  * Build and start the family venue from an EXPLICIT build root, level its indexers with
  * the decoder, and return the rail beside it. `opts.armed` arms indexer indexes through
  * the fixture; `opts.armHubs` arms every hub child with the same lever so the producers
  * stamp admission maps (the venue's `hubExtraEnv` seam).
  *
- * `opts.armAtCrossing` arms at the chain's own tip + 1 instead of at genesis, and returns
- * that height beside `legacyBlock`, the last block below it. A leg that seeds a legacy-era
- * row needs this: armed at genesis there is no block below the activation, so a NULL-map
- * seed is a modern row missing its map and the canonical builder refuses it by design
- * (barrierFamilyFixture, the crossing note). The height is read from the rail BEFORE the
- * venue starts, so every block the venue goes on to mine is admission era.
+ * An armed venue arms at the chain's own tip + 1 (`resolveArmHeight`) and returns that
+ * height beside `legacyBlock`, the last block below it. A leg that seeds a legacy-era row
+ * also says `opts.armAtCrossing`: armed at genesis a NULL-map seed is a modern row missing
+ * its map, which the canonical builder refuses by design (barrierFamilyFixture, the crossing
+ * note). The miner is paused from that read until `start()` returns, so the height is above
+ * the cloned ledger's tip and every block the venue goes on to mine is admission era.
  *
  * @returns {Promise<{venue: object, evidence: object, btc: object, armHeight: number|null, legacyBlock: number|null}>}
  */
@@ -85,11 +136,37 @@ async function bootFamilyVenue (opts) {
     const o = opts || {}
     assert.ok(o.repoRoot, 'bootFamilyVenue: repoRoot is required (B4: the evidence names the tree that ran)')
     const btc = await createRail('bitcoin', 'regtest')
-    let armHeight = o.armHeight === undefined ? null : o.armHeight
-    if (o.armAtCrossing) {
-        assert.strictEqual(armHeight, null, 'bootFamilyVenue: armAtCrossing derives the height; do not also pass armHeight')
-        armHeight = fixture.crossingArmHeight(Number(await btc.globals.nodeConnector.getBlockCount()))
+    const miner = await holdMinerForCrossing(btc, armsAtCrossing(o), o.label || 'bootFamilyVenue')
+    let armHeight, built
+    try {
+        armHeight = await resolveArmHeight(btc, o)
+        built = buildBootVenue(o, armHeight)
+    } catch (e) {
+        await miner.releaseAfter(e)
+        throw e
     }
+    const { evidence, claim, legacyBlock } = built
+    const cleanupStale = async () => {
+        if (built.venue.label === 'bf5' && built.venue['_conn']) await dropLeakedBf5Databases(built.venue)
+    }
+    try {
+        const up = await built.venue.start()
+        await miner.release()
+        await cleanupStale()
+        assert.ok(up, 'FAILED DRIVE (not a skip): the family venue did not come up: ' + String(built.venue.unavailable))
+        await levelIndexers(built.venue, o.levelTimeoutMs, { requireMirrorReady: !!o.requireMirrorReady })
+    } catch (e) {
+        await miner.releaseAfter(e)
+        try { await cleanupStale() } catch (cleanupErr) { console.log('BF stale database cleanup failed: ' + (cleanupErr && cleanupErr.message)) }
+        try { await built.venue.stop() } catch (stopErr) { console.log('BF boot teardown failed: ' + (stopErr && stopErr.message)) }
+        claim.release()
+        throw e
+    }
+    return { venue: built.venue, evidence, btc, armHeight, legacyBlock, claim }
+}
+
+// Build the family venue at `armHeight` and claim its port window; nothing is started yet.
+function buildBootVenue (o, armHeight) {
     const legacyBlock = armHeight === null ? null : fixture.legacyEraBlock(armHeight)
     const venueOpts = Object.assign({}, o.venue || {})
     // Port seam for concurrent stacks on one host: the rail runner gives each leg its own base (rail 2026-09-17, four stacks at once).
@@ -117,21 +194,7 @@ async function bootFamilyVenue (opts) {
     })
     const stop = built.venue.stop && built.venue.stop.bind(built.venue)
     if (stop) built.venue.stop = async (...args) => { try { return await stop(...args) } finally { claim.release() } }
-    const cleanupStale = async () => {
-        if (built.venue.label === 'bf5' && built.venue['_conn']) await dropLeakedBf5Databases(built.venue)
-    }
-    try {
-        const up = await built.venue.start()
-        await cleanupStale()
-        assert.ok(up, 'FAILED DRIVE (not a skip): the family venue did not come up: ' + String(built.venue.unavailable))
-        await levelIndexers(built.venue, o.levelTimeoutMs, { requireMirrorReady: !!o.requireMirrorReady })
-    } catch (e) {
-        try { await cleanupStale() } catch (cleanupErr) { console.log('BF stale database cleanup failed: ' + (cleanupErr && cleanupErr.message)) }
-        try { await built.venue.stop() } catch (stopErr) { console.log('BF boot teardown failed: ' + (stopErr && stopErr.message)) }
-        claim.release()
-        throw e
-    }
-    return { venue: built.venue, evidence, btc, armHeight, legacyBlock, claim }
+    return { venue: built.venue, evidence, claim, legacyBlock }
 }
 
 /**
@@ -752,6 +815,9 @@ module.exports = {
     STAMP_AHEAD_S,
     POLL_MS,
     LEG_FLOOR_MS,
+    railCrossingArmHeight,
+    resolveArmHeight,
+    holdMinerForCrossing,
     bootFamilyVenue,
     claimLegIsolation,
     claimOfflineSuite,

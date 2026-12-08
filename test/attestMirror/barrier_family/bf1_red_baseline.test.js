@@ -27,7 +27,9 @@
  *
  *   THE INERT NODE (indexer 1, every grace 0) meets the +7200 block: the four
  *   surface values of the baseline, and the block still uncommitted after three
- *   60 s barrier cycles printing the identical timed-out line.
+ *   60 s barrier cycles printing the identical timed-out line. The node names no
+ *   clear instant for a member that forward-stamped content can open at any time,
+ *   so the baseline reads as a measurable stall, never as a healthy future wait.
  *
  * The federation is held QUIET: nothing here finalizes a row, and the leg proves
  * no row effective at or past t(B) landed, or the content escapes (dead only for
@@ -59,8 +61,14 @@ const LADDER = rows.graceLadder(LADDER_STEP_S)
 // member reads MAX(effective_at) unscoped) and throws on the table, and the rail run that named all
 // nine reasons passed its quiet check, so it ran with this five-table list.
 const SEED_TABLES = ['cross_chain_matches', 'cross_chain_calls', 'bridge_transfers', 'policy_snapshots', 'attestation_responses']
-// Members with no clock deadline to judge a class against: price's height case sets none, snapshot is content-keyed.
-const UNCLOCKED_REASONS = ['price_sync_barrier', 'snapshot_sync_barrier']
+// Members that publish a null clear instant, since forward-stamped content or a certified empty
+// mirror can open them at any time (xchain-indexer mirror_barriers.js, price_barriers.js). Their
+// class and grace are judged from the walk (rows.nullClockFaults); anchor-attest and
+// attest-response still publish stamp + grace.
+const NULL_CLOCK_REASONS = ['oracle_sync_barrier', 'match_sync_barrier', 'call_sync_barrier', 'bridge_sync_barrier', 'policy_sync_barrier']
+// Members the published-deadline check skips: price's height case sets none, snapshot is
+// content-keyed, and the null-clock members are judged from the walk instead.
+const UNCLOCKED_REASONS = ['price_sync_barrier', 'snapshot_sync_barrier'].concat(NULL_CLOCK_REASONS)
 
 describe('BF1: the RED baseline, and the family enumerated from the running node', function () {
     this.timeout(Math.max(drive.LEG_FLOOR_MS, fixture.legTimeoutMs(WALK_AHEAD_S + (10 * LADDER_STEP_S))))
@@ -97,7 +105,7 @@ describe('BF1: the RED baseline, and the family enumerated from the running node
         await observeBoth(ctx)
     })
 
-    it('holds the +7200 block in future_block_wait with the identical timed-out line', function () {
+    it('holds the +7200 block as a measurable stall with the identical timed-out line', function () {
         assertRedBaseline(ctx)
     })
 
@@ -199,25 +207,26 @@ async function observeBoth (ctx) {
     ctx.venue.releaseMirrorTable(WALKER, 'capability_snapshots')
 }
 
-// The four surface values plus the re-arm the "no bound" claim rests on. The first member
-// an EMPTY block can reach is match (members 1 to 3 run only on a block with transactions),
-// and its grace on the inert node is 0, so the deadline is the stamp itself.
+// Assert the four surface values and the re-arm. An EMPTY block first reaches match, which
+// publishes no clear instant, so the hold reads as a measurable stall (barrier_defer, then
+// wedged past the stall grace) and never as a future wait.
 function assertRedBaseline (ctx) {
     const r = ctx.red
     assert.ok(r, 'no observation of the inert node on the red block')
-    assert.strictEqual(r.stallClass, 'future_block_wait', 'stallClass ' + r.stallClass + ' (want future_block_wait): ' + JSON.stringify(r))
-    assert.strictEqual(r.atProcessableTip, true, 'atProcessableTip ' + r.atProcessableTip + ': the verdict that says healthy while two hours behind')
+    assert.ok(['barrier_defer', 'wedged'].includes(r.stallClass),
+        'stallClass ' + r.stallClass + ' (want barrier_defer or wedged, never future_block_wait): ' + JSON.stringify(r))
+    assert.strictEqual(r.atProcessableTip, false, 'atProcessableTip ' + r.atProcessableTip + ': a node held two hours behind must not read as at its tip')
     assert.strictEqual(r.stallReason, 'match_sync_barrier', 'the first reachable member of an empty block is match, got ' + r.stallReason)
-    assert.strictEqual(r.stallClearsAt, (ctx.blocks.red.blockTime + 0) * 1000,
-        'stallClearsAt ' + r.stallClearsAt + ' is not (block_time + grace 0) * 1000 = ' + (ctx.blocks.red.blockTime * 1000))
+    assert.strictEqual(r.stallClearsAt, null, 'stallClearsAt ' + r.stallClearsAt + ': match publishes no clear instant')
     assert.strictEqual(r.height, ctx.blocks.red.height - 1, 'the red block committed: height ' + r.height)
     assert.ok(r.lines.identical >= 3, 'fewer than three identical timed-out lines: ' + JSON.stringify(r.lines))
 }
 
-// The nine reachable reasons in loop order, from the node. Each graced member's deadline
-// is the stamp plus ITS rung of the ladder, which is the "grace per member" the venue
-// promises (D34); price carries no per-member deadline on the height case, so only its
-// name is asserted, and the snapshot member is content-keyed (null deadline).
+// The nine reachable reasons in loop order, from the node. Each graced member's grace is
+// the stamp plus ITS rung of the ladder, which is the "grace per member" the venue promises
+// (D34): a clocked member publishes that deadline, and a null-clock member must hold until
+// it. Price carries no per-member deadline on the height case, so only its name is asserted,
+// and the snapshot member is content-keyed (null deadline).
 //
 // The class is judged per observation against that deadline, not required of every one: the
 // reason a rung deferred under stays on `/status` for one barrier cycle after the rung opens, and
@@ -246,4 +255,19 @@ function assertEnumeration (ctx) {
     assert.deepStrictEqual(faults, [], 'the walker\'s per-member class and deadline: ' + faults.join('; '))
     const snapshot = ctx.walk.filter((x) => x.stallReason === 'snapshot_sync_barrier')
     assert.ok(snapshot.every((x) => x.stallClearsAt === null), 'the snapshot member reported a clock deadline')
+    console.log('BF1 walk by member (stamp ' + ctx.blocks.walk.blockTime + '): ' + JSON.stringify(walkSummary(ctx.walk)))
+    const held = rows.nullClockFaults(ctx.walk, ladderByReason, ctx.blocks.walk.blockTime, NULL_CLOCK_REASONS)
+    assert.deepStrictEqual(held, [], 'the walker\'s null-clock members, class and grace: ' + held.join('; '))
+}
+
+// Per member: the first and last return instant and the classes read, for the leg log.
+function walkSummary (walk) {
+    const out = {}
+    for (const x of walk) {
+        const m = out[x.stallReason] || (out[x.stallReason] = { first: x.at, last: x.at, n: 0, classes: [] })
+        m.last = x.at
+        m.n += 1
+        if (!m.classes.includes(x.stallClass)) m.classes.push(x.stallClass)
+    }
+    return out
 }
