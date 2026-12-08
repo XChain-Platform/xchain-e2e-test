@@ -25,6 +25,8 @@ const {
     settleOrReport, jsonSafe,
 } = require('../helpers/mirrorDrillWaits')
 const vmHelper = require('../../helpers/vmHelper')
+const nativeFeeHelper = require('../../helpers/nativeFeeHelper')
+const { waitForIndexerAtTip } = require('../../helpers/indexerWait')
 const cryptoHelper = require('../../helpers/core/cryptoHelper')
 
 const FIXED_BODY = '{"score":11,"meta":"at4-reorg"}'
@@ -186,6 +188,21 @@ async function settleAfterReorg (label) {
     if (!status || !status.ready) {
         console.log('AT4 ' + label + ': stack did not settle after the reorg (' +
             JSON.stringify(status) + ')')
+    }
+    // Re-seed the oracle prices once the stack indexer reaches the new tip, which it can only do
+    // after its rollback: the resync then drops the seeded rows its hub does not hold, and the
+    // throttled seed would not notice, so the next EXECUTE would lack a BTC/USD price.
+    // This runs in a `finally`, so each failure is logged rather than thrown over the drill's own.
+    try {
+        await waitForIndexerAtTip({ nodeTip: () => nodeConnector.getBlockCount(), timeoutMs: 5 * 60 * 1000 })
+    } catch (error) {
+        console.log('AT4 ' + label + ': stack indexer did not reach the node tip after the reorg (' +
+            String(error && error.message) + '); re-seeding anyway')
+    }
+    try {
+        await nativeFeeHelper.seedGlobalPrices(true)
+    } catch (error) {
+        console.log('AT4 ' + label + ': price re-seed after the reorg failed (' + String(error && error.message) + ')')
     }
 }
 
