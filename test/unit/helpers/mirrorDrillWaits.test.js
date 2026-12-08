@@ -31,6 +31,7 @@ const assert = require('assert')
 const {
     APPLIED_FIELDS, STATE_HASH_FIELDS, ROLLCALL_STALL_AFTER_MS,
     until, diffRows, diffStateHashes, rewardFingerprint, firstSatisfyingBlock, wedgeVerdict, happyPathVerdict,
+    standingTipProbe,
 } = require('../../attestMirror/helpers/mirrorDrillWaits')
 
 describe('mirrorDrillWaits: the shared comparison layer for AT2 to AT6', () => {
@@ -502,5 +503,46 @@ describe('wedgeVerdict: catch-up is not a finding', () => {
     it('still nudges a large lag when the reason IS the wedge', () => {
         const v = wedgeVerdict({ height: 4253, decoder: 4438, reason: 'rollcall_proof_unavailable' }, held, past)
         assert.strictEqual(v.nudge, true, 'the wedge is the wedge at any lag')
+    })
+})
+
+describe('standingTipProbe: the probe follows the active stack', () => {
+
+    function client (seen) {
+        return { get: async (url) => {
+            seen.push(url)
+            return { status: 200, data: { indexerBlock: 10, decoderBlock: 11 } }
+        } }
+    }
+
+    it('uses the published standing port when the stack has no override', async () => {
+        const seen = []
+        await standingTipProbe(undefined, { env: {}, axios: client(seen) })()
+        assert.deepStrictEqual(seen, ['http://127.0.0.1:3024/status'])
+    })
+
+    it('uses the isolated BTC stack indexer port instead of probing the standing fleet', async () => {
+        const seen = []
+        await standingTipProbe(undefined, {
+            env: { COIN: 'bitcoin', INDEXER_API_PORT: '4124' }, axios: client(seen),
+        })()
+        assert.deepStrictEqual(seen, ['http://127.0.0.1:4124/status'])
+    })
+
+    it('does not use the active Dogecoin indexer port for the BTC probe', async () => {
+        const seen = []
+        await standingTipProbe(undefined, {
+            env: { COIN: 'dogecoin', INDEXER_API_PORT: '3124' }, axios: client(seen),
+        })()
+        assert.deepStrictEqual(seen, ['http://127.0.0.1:3024/status'])
+    })
+
+    it('prefers the dedicated BTC indexer port', async () => {
+        const seen = []
+        await standingTipProbe(undefined, {
+            env: { COIN: 'dogecoin', INDEXER_API_PORT: '3124', BTC_INDEXER_API_PORT: '4024' },
+            axios: client(seen),
+        })()
+        assert.deepStrictEqual(seen, ['http://127.0.0.1:4024/status'])
     })
 })
