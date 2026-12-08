@@ -280,6 +280,92 @@ jobs:
         working-directory: xchain-e2e-test
         run: npm run test:unit
 
+  regression:
+    if: ${{ github.ref == 'refs/heads/develop' || github.base_ref == 'develop' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: xchain-e2e-test
+
+      - name: Check out xchain-documentation
+        uses: actions/checkout@v4
+        with:
+          repository: XChain-Platform/xchain-documentation
+          ref: ${{ startsWith(github.head_ref, 'release/') && github.head_ref || ((github.base_ref == 'master' || github.ref == 'refs/heads/master') && 'master' || 'develop') }}
+          path: xchain-documentation
+
+      - name: Check out xchain-decoder
+        uses: actions/checkout@v4
+        with:
+          repository: XChain-Platform/xchain-decoder
+          ref: ${{ startsWith(github.head_ref, 'release/') && github.head_ref || ((github.base_ref == 'master' || github.ref == 'refs/heads/master') && 'master' || 'develop') }}
+          path: xchain-decoder
+
+      - name: Check out xchain-sdk
+        uses: actions/checkout@v4
+        with:
+          repository: XChain-Platform/xchain-sdk
+          ref: ${{ startsWith(github.head_ref, 'release/') && github.head_ref || ((github.base_ref == 'master' || github.ref == 'refs/heads/master') && 'master' || 'develop') }}
+          path: xchain-sdk
+
+      - name: Check out xchain-indexer
+        uses: actions/checkout@v4
+        with:
+          repository: XChain-Platform/xchain-indexer
+          ref: ${{ startsWith(github.head_ref, 'release/') && github.head_ref || ((github.base_ref == 'master' || github.ref == 'refs/heads/master') && 'master' || 'develop') }}
+          path: xchain-indexer
+
+      - name: Check out xchain-hub
+        uses: actions/checkout@v4
+        with:
+          repository: XChain-Platform/xchain-hub
+          ref: ${{ startsWith(github.head_ref, 'release/') && github.head_ref || ((github.base_ref == 'master' || github.ref == 'refs/heads/master') && 'master' || 'develop') }}
+          path: xchain-hub
+
+      - name: Check out xchain-vm
+        uses: actions/checkout@v4
+        with:
+          repository: XChain-Platform/xchain-vm
+          ref: ${{ startsWith(github.head_ref, 'release/') && github.head_ref || ((github.base_ref == 'master' || github.ref == 'refs/heads/master') && 'master' || 'develop') }}
+          path: xchain-vm
+
+      - name: Check out xchain-explorer
+        uses: actions/checkout@v4
+        with:
+          repository: XChain-Platform/xchain-explorer
+          ref: ${{ startsWith(github.head_ref, 'release/') && github.head_ref || ((github.base_ref == 'master' || github.ref == 'refs/heads/master') && 'master' || 'develop') }}
+          path: xchain-explorer
+
+      - name: Check out xchain-wallet
+        uses: actions/checkout@v4
+        with:
+          repository: XChain-Platform/xchain-wallet
+          ref: ${{ startsWith(github.head_ref, 'release/') && github.head_ref || ((github.base_ref == 'master' || github.ref == 'refs/heads/master') && 'master' || 'develop') }}
+          path: xchain-wallet
+
+      - name: Check out xchain-encoder package
+        uses: actions/checkout@v4
+        with:
+          repository: XChain-Platform/xchain-encoder
+          ref: ${{ startsWith(github.head_ref, 'release/') && github.head_ref || ((github.base_ref == 'master' || github.ref == 'refs/heads/master') && 'master' || 'develop') }}
+          path: xchain-e2e-test/xchain-encoder
+
+      - name: Use Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.23.4"
+
+      - name: Install regression dependencies
+        run: |
+          for d in xchain-e2e-test xchain-decoder xchain-sdk xchain-indexer xchain-hub xchain-vm xchain-explorer xchain-e2e-test/xchain-encoder; do
+            if [ -f "$d/package-lock.json" ]; then npm --prefix "$d" ci; else npm --prefix "$d" install; fi
+          done
+
+      - name: Regression tier
+        working-directory: xchain-e2e-test
+        run: npm run test:regression
+
   # THE LIVE TIER, as `npm run ci:live` -> bin/run-live-tier.js over the
   # roster in test/integration/live-tier.json. That is the same lane the venue
   # pre-push gate runs, so the two cannot drift apart about what "the live tier"

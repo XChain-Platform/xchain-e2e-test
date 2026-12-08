@@ -17,7 +17,13 @@ const { moduleEntry } = require('../../../support/sibling_source.js')
 
 const protocol = require('../../../../../xchain-documentation/protocol/constants.js')
 
-const encoderValidator = require('../../../../../xchain-encoder/src/common/validator.js')
+// Resolve the staged package first, then the sibling checkout beside this repo (the CI venue layout).
+const encoderValidator = (() => {
+    try { return require('xchain-encoder/src/common/validator.js') } catch (err) {
+        if (err.code !== 'MODULE_NOT_FOUND') throw err
+        return require('../../../../../xchain-encoder/src/common/validator.js')
+    }
+})()
 const XChainDecoder     = require('../../../../../xchain-decoder/src/XChainDecoder.js')
 const sdkValidator      = require('../../../../../xchain-sdk/src/protocol/validator.js')
 const indexerDeploy     = require('../../../../../xchain-indexer/src/actions/deploy/index.js')

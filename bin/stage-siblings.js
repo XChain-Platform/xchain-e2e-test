@@ -11,10 +11,10 @@
 // license (without AGPL source-disclosure terms) is available -
 // contact legal@dankest.llc.
 
-// package.json declares xchain-sdk and xchain-hub as `file:./xchain-sdk` and
-// `file:./xchain-hub`. Both vendor directories are gitignored, so a fresh
-// checkout has neither, and `test/sdk/**` fails with "Cannot find module
-// 'xchain-sdk'" until something fills them in. CI fills them with real
+// package.json declares xchain-sdk, xchain-hub and xchain-encoder as local
+// `file:` dependencies. Their vendor directories are gitignored, so a fresh
+// checkout has none of them, and tests fail with "Cannot find module" until
+// something fills them in. CI fills them with real
 // package snapshots before `npm ci`, so this script must never run from a
 // `pretest` hook: that would overwrite a CI-staged snapshot with a symlink.
 // It is opt-in, run by hand (`npm run stage:siblings`), and only touches a
@@ -29,7 +29,7 @@ const fs = require('fs')
 const path = require('path')
 
 const ROOT = path.join(__dirname, '..')
-const SIBLINGS = ['xchain-sdk', 'xchain-hub']
+const SIBLINGS = ['xchain-sdk', 'xchain-hub', 'xchain-encoder']
 
 // A vendor dir counts as "holding a staged snapshot" only when it has its own
 // package.json: that is the one file a real package (CI-staged or hand-copied)
