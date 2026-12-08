@@ -23,6 +23,9 @@ const it = global.it || nodeTest.it
 const ROOT = path.resolve(__dirname, '..', '..', '..')
 const DRIVER = path.join(ROOT, 'bin', 'attest-mirror-stack-driver.sh')
 const BF6 = 'test/attestMirror/barrier_family/bf6_producer_follower_parity.test.js'
+const NODEPROOF = 'test/federation/multi_hub_node_proof.test.js'
+const NODEPROOF_OVERRIDE = path.join(ROOT, 'test', 'federation', 'compose.nodeproof.yml')
+const { GENESIS_VERIFIERS } = require('../../helpers/nodeProofIdentities')
 const ALLOWED_PORT_ALIASES = new Set([
     ['NODE_HOST_PORT', 'BTC_NODE_HOST_PORT'],
     ['TRACKER_HOST_PORT', 'BTC_TRACKER_HOST_PORT'],
@@ -74,7 +77,7 @@ function fixture () {
     writeExecutable(runLeg, '#!/bin/sh\nprintf "%s\\n" "$*" > "$FAKE_DRIVER_LOG"\n')
     writeExecutable(path.join(root, 'setup-stack.sh'), [
         '#!/bin/sh',
-        'printf "setup %s\\n" "$*" >> "$FAKE_DRIVER_LOG"',
+        'printf "setup %s compose=%s\\n" "$*" "${COMPOSE_FILE:-}" >> "$FAKE_DRIVER_LOG"',
         '',
     ].join('\n'))
     writeExecutable(path.join(bin, 'sleep'), [
@@ -127,7 +130,7 @@ function runUp (f, options = {}) {
     const prefix = options.prefix || 'xca7'
     const project = prefix + (Number(slot) + 1)
     return spawnSync(DRIVER, ['up', '--stack', 'am-proof-1', '--slot', slot,
-        '--leg', 'test/attestMirror/zc5_flag_day.test.js'], {
+        '--leg', options.leg || 'test/attestMirror/zc5_flag_day.test.js'], {
         cwd: ROOT,
         env: Object.assign({}, process.env, {
             ATTEST_MIRROR_STACK_ROOT: f.root,
@@ -173,7 +176,7 @@ function registerVolumeSweepTests () {
             assert.strictEqual(result.status, 0, result.stderr)
             const lines = logLines(f)
             const volumeRemove = lines.indexOf('docker volume rm xca71-db-data')
-            const setup = lines.indexOf('setup 1 62100')
+            const setup = lines.indexOf('setup 1 62100 compose=')
             assert.ok(volumeRemove >= 0, lines.join('\n'))
             assert.ok(setup > volumeRemove, lines.join('\n'))
             assert.strictEqual(lines.filter(line => line === 'sleep 2').length, 1)
@@ -219,6 +222,30 @@ function registerLookupScopeTests () {
 }
 
 function registerSeedAndPathTests () {
+    it('adds the genesis verifier override only to the NODEPROOF stack', function () {
+        const nodeproof = fixture()
+        const ordinary = fixture()
+        try {
+            const nodeproofResult = runUp(nodeproof, { leg: NODEPROOF })
+            assert.strictEqual(nodeproofResult.status, 0, nodeproofResult.stderr)
+            assert.ok(logLines(nodeproof).includes('setup 1 62100 compose=' +
+                path.join(nodeproof.root, 'compose.yml') + ':' + NODEPROOF_OVERRIDE))
+
+            const ordinaryResult = runUp(ordinary)
+            assert.strictEqual(ordinaryResult.status, 0, ordinaryResult.stderr)
+            assert.ok(logLines(ordinary).includes('setup 1 62100 compose='))
+        } finally {
+            fs.rmSync(nodeproof.root, { recursive: true, force: true })
+            fs.rmSync(ordinary.root, { recursive: true, force: true })
+        }
+    })
+
+    it('keeps the NODEPROOF Compose override aligned with the fixed verifier set', function () {
+        const override = fs.readFileSync(NODEPROOF_OVERRIDE, 'utf8')
+        assert.match(override, new RegExp('FULLNODE_GENESIS_VERIFIERS: ' + GENESIS_VERIFIERS.join(',')))
+        assert.doesNotMatch(override, /ltc-indexer|doge-indexer/)
+    })
+
     it('seed phase hands run-leg.sh a reseed spec that exists on disk', function () {
         const f = fixture()
         try {

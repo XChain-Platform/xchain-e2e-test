@@ -42,10 +42,11 @@ FULLNODE_BTC_RPC_URL='http://user:pass@127.0.0.1:18443' npm run test:federation:
 2. Stakes all 3 pubkeys at `2500` XCHAIN (≥ `full_node` MIN_STAKE 2000), so all
    three are capability claimants; advances past activation.
 3. Wires a shared publisher as the NODEPROOF verdict broadcast hook.
-4. Mines across a challenge epoch (cadence 5 blocks, depth 2 - regtest-tuned via
-   the helper's `fullnode` config). The `FullNodeChallengeRound` on each full hub
-   derives the challenge, answers it, runs the sign round, and the leader posts
-   the `NODEPROOF` verdict on-chain.
+4. Mines across challenge epochs using the regtest values resolved by the pinned
+   coin registry. The helper's `fullnode` config controls local timing on current
+   hubs and retains consensus values for compatibility with older checkouts. The
+   `FullNodeChallengeRound` on each full hub derives the challenge, answers it,
+   runs the sign round, and the leader posts the `NODEPROOF` verdict on-chain.
 
 ### Asserts
 - `full_node_verifications` has `passed=1` rows for **both full** pubkeys.

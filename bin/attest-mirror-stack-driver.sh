@@ -46,6 +46,17 @@ repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 build_hub=${repo_root}/../xchain-hub
 mixed_root=${stack_dir}/bf6-mixed/${stack}
 bf6_leg=test/attestMirror/barrier_family/bf6_producer_follower_parity.test.js
+nodeproof_leg=test/federation/multi_hub_node_proof.test.js
+nodeproof_override=${repo_root}/test/federation/compose.nodeproof.yml
+
+setup_default_stack() {
+    if [ "$leg" = "$nodeproof_leg" ]; then
+        COMPOSE_FILE="${ATTEST_MIRROR_STACK_ROOT}/compose.yml:${nodeproof_override}" \
+            "${ATTEST_MIRROR_STACK_ROOT}/setup-stack.sh" "$number" "$base"
+        return
+    fi
+    "${ATTEST_MIRROR_STACK_ROOT}/setup-stack.sh" "$number" "$base"
+}
 
 setup_hub_failover() {
     compose_source=${repo_root}/../xchain-node/.github/hub-failover/compose.yml
@@ -209,7 +220,7 @@ case "$phase" in
             exit 1
         fi
         case "${RAIL_STACK_KIND:-}" in
-            '') "${ATTEST_MIRROR_STACK_ROOT}/setup-stack.sh" "$number" "$base" ;;
+            '') setup_default_stack ;;
             hub-failover) setup_hub_failover ;;
             *) printf 'unknown RAIL_STACK_KIND: %s\n' "$RAIL_STACK_KIND" >&2; exit 2 ;;
         esac

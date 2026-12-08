@@ -54,6 +54,13 @@ dotenv.config({ quiet: true })
 
 const assert = require('assert')
 
+const {
+    FIXED_SEEDS,
+    assertGenesisVerifierIdentities,
+    seedGenesisVerifierEnv,
+} = require('../helpers/nodeProofIdentities')
+seedGenesisVerifierEnv(process.env)
+
 const cryptoHelper       = require('../helpers/core/cryptoHelper')
 const stakeHelper        = require('../helpers/stakeHelper')
 const gasHelper          = require('../helpers/gasHelper')
@@ -64,20 +71,14 @@ const { requireFederationEnv, assertCleanValidatorSet } = require('../helpers/fe
 // Regtest bitcoind JSON-RPC endpoint (with creds) the FULL hubs answer from.
 const COIN_RPC = process.env.FULLNODE_BTC_RPC_URL || ''
 
-// FIXED (deterministic) Ed25519 seeds for the three validators. The indexer's
-// eligible-verifier bootstrap is its FULLNODE.GENESIS_VERIFIERS config, which a
-// separate process must be told BEFORE the verdict lands, so the genesis pubkeys
-// can't be random per run. Seeds 0+1 are the two FULL hubs (and the genesis
-// verifiers); seed 2 is the LIGHT hub. Configure the regtest indexer with
-// FULLNODE_GENESIS_VERIFIERS = the pubkeys of seeds 0+1 (printed by
-// `node test/federation/printNodeProofVerifiers.js`, or below at run start).
-const FIXED_SEEDS = [
-    '01'.repeat(32),   // full hub 0 (genesis verifier)
-    '02'.repeat(32),   // full hub 1 (genesis verifier)
-    '03'.repeat(32),   // light hub 2
-]
+// Fixed deterministic Ed25519 seeds for the three validators. The indexer and
+// in-process hubs resolve their eligible-verifier bootstrap from separate
+// FULLNODE_GENESIS_VERIFIERS environments, so the keys cannot be random per run.
+// Seeds 0+1 are the two FULL hubs and genesis verifiers; seed 2 is the LIGHT hub.
+// The isolated-stack driver applies the Compose override before the indexer starts.
 
-// Small, regtest-friendly cadence so an epoch boundary is reached quickly.
+// Hub v1.0.0 resolves consensus cadence from the coin registry. POLL_MS and
+// COLLECT_MS control local timing; the other values support older checkouts.
 const FULLNODE_CFG = {
     CHALLENGE_INTERVAL_BLOCKS:    5,
     CONFIRM_DEPTH:                2,
@@ -86,7 +87,7 @@ const FULLNODE_CFG = {
     REWARD_SHARE:                 '0.25',
     POLL_MS:                      2000,
     COLLECT_MS:                   8000,   // long enough for the peer full hub's XNODE_ANSWER to reach the leader before the PASS list closes (so a verdict carries both, not just the leader)
-    // GENESIS_VERIFIERS filled in once identities are generated (below).
+    // GENESIS_VERIFIERS is also populated below for older hub checkouts.
 }
 
 async function internalSettleStack() {
@@ -125,7 +126,8 @@ async function startNodeProofHubs() {
     })
     fullPubkeys = [identities[0].pubkeyHex, identities[1].pubkeyHex]
     lightPubkey = identities[2].pubkeyHex
-    console.log('NODEPROOF genesis verifiers (set indexer FULLNODE_GENESIS_VERIFIERS to these):')
+    assertGenesisVerifierIdentities(identities)
+    console.log('NODEPROOF genesis verifiers:')
     console.log('  ' + fullPubkeys.join(','))
 
     mvh = new MultiValidatorHub({
