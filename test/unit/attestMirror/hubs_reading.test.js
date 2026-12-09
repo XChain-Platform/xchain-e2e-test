@@ -11,6 +11,7 @@
 'use strict'
 
 const assert = require('assert')
+const proxyquire = require('proxyquire').noCallThru()
 
 const {
     composeHubsReading,
@@ -21,6 +22,31 @@ const hubs = [
     { index: 2, apiUrl: 'http://hub-2.test' },
     { index: 7, apiUrl: 'http://hub-7.test' },
 ]
+
+function dogeConfigRows() {
+    return [
+        { param_name: 'host', param_value: '127.0.0.1' },
+        { param_name: 'port', param_value: '63434' },
+    ]
+}
+
+function dogeConfigFixture() {
+    const rpcHubs = [0, 1, 2].map((index) => ({
+        index,
+        dbName: 'hub-' + index,
+        connector: { _call: async (request) => request.params.config && { status: 'success' } },
+    }))
+    const calls = []
+    const queryVenueDb = async (venue, dbName, sql, params) => {
+        calls.push({ dbName, sql, params })
+        return dogeConfigRows()
+    }
+    const module = proxyquire('../../attestMirror/at5_batch_replay.test/hubs_reading.test.js', {
+        '../helpers/mirrorDrillFixture': { queryVenueDb },
+        '../helpers/mirrorDrillWaits': { jsonSafe: JSON.stringify },
+    })
+    return { module, calls, venue: { hubs: rpcHubs, network: 'regtest' } }
+}
 
 function registerComposeTests() {
     it('composes venue-ordered hubs with split markers and both health shapes', function () {
@@ -97,7 +123,30 @@ function registerReadTests() {
     })
 }
 
+function registerDogeConfigTests() {
+    it('writes and verifies the node-local DOGE indexer config on every hub', async function () {
+        const fixture = dogeConfigFixture()
+        const rpcCalls = []
+        for (const hub of fixture.venue.hubs) {
+            const call = hub.connector._call
+            hub.connector._call = async (request) => {
+                rpcCalls.push({ hub: hub.index, request })
+                return await call(request)
+            }
+        }
+
+        await fixture.module.configureDogeReconcileIndexer(fixture.venue, {
+            indexers: [{ apiUrl: 'http://127.0.0.1:63434' }],
+        })
+
+        assert.deepStrictEqual(rpcCalls.map((entry) => entry.hub), [0, 1, 2])
+        assert.ok(rpcCalls.every((entry) => entry.request.method === 'updateconfig'))
+        assert.deepStrictEqual(fixture.calls.map((entry) => entry.dbName), ['hub-0', 'hub-1', 'hub-2'])
+    })
+}
+
 describe('hubs reading', function () {
     registerComposeTests()
     registerReadTests()
+    registerDogeConfigTests()
 })
