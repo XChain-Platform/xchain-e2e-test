@@ -46,8 +46,14 @@ repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 build_hub=${repo_root}/../xchain-hub
 mixed_root=${stack_dir}/bf6-mixed/${stack}
 bf6_leg=test/attestMirror/barrier_family/bf6_producer_follower_parity.test.js
+view_change_leg=test/attestMirror/view_change/mixed_fleet_view_change.test.js
 nodeproof_leg=test/federation/multi_hub_node_proof.test.js
 nodeproof_override=${repo_root}/test/federation/compose.nodeproof.yml
+
+# The legs that run a mixed fleet and need the prepared previous-release hub tree.
+is_mixed_leg() {
+    [ "$leg" = "$bf6_leg" ] || [ "$leg" = "$view_change_leg" ]
+}
 
 is_doge_federation_leg() {
     case "$leg" in
@@ -255,7 +261,7 @@ case "$phase" in
             hub-failover) setup_hub_failover ;;
             *) printf 'unknown RAIL_STACK_KIND: %s\n' "$RAIL_STACK_KIND" >&2; exit 2 ;;
         esac
-        if [ "$leg" = "$bf6_leg" ]; then
+        if is_mixed_leg; then
             "$node_bin" "${repo_root}/bin/prepare-bf6-mixed-hub.js" create \
                 --workspace "$stack_dir" --stack "$stack" --build-hub "$build_hub"
         fi
@@ -281,7 +287,7 @@ case "$phase" in
             EXPLORER_API_PORT="${ATTEST_MIRROR_EXPLORER_PORT:-46599}" E2E_STAKE_TEARDOWN=off
         ;;
     run)
-        if [ "$leg" = "$bf6_leg" ]; then
+        if is_mixed_leg; then
             "${ATTEST_MIRROR_STACK_ROOT}/run-leg.sh" "$stack" "$number" "$venue_base" "$leg" \
                 EXPLORER_API_PORT="${ATTEST_MIRROR_EXPLORER_PORT:-46599}" E2E_STAKE_TEARDOWN=off \
                 BF6_MIXED_HUB_ROOT="$mixed_root"
@@ -295,7 +301,7 @@ case "$phase" in
         if [ -f "${stack_dir}/compose.yml" ]; then
             docker compose -p "$project" -f "${stack_dir}/compose.yml" down -v || down_status=$?
         fi
-        if [ "$leg" = "$bf6_leg" ]; then
+        if is_mixed_leg; then
             "$node_bin" "${repo_root}/bin/prepare-bf6-mixed-hub.js" remove \
                 --workspace "$stack_dir" --stack "$stack" || down_status=$?
         fi

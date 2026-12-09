@@ -24,6 +24,7 @@ const it = global.it || nodeTest.it
 const ROOT = path.resolve(__dirname, '..', '..', '..')
 const DRIVER = path.join(ROOT, 'bin', 'attest-mirror-stack-driver.sh')
 const BF6 = 'test/attestMirror/barrier_family/bf6_producer_follower_parity.test.js'
+const VIEW_CHANGE = 'test/attestMirror/view_change/mixed_fleet_view_change.test.js'
 const NODEPROOF = 'test/federation/multi_hub_node_proof.test.js'
 const NODEPROOF_OVERRIDE = path.join(ROOT, 'test', 'federation', 'compose.nodeproof.yml')
 const { GENESIS_VERIFIERS } = require('../../helpers/nodeProofIdentities')
@@ -161,6 +162,24 @@ function runUp (f, options = {}) {
 
 function logLines (f) {
     return fs.readFileSync(f.log, 'utf8').trim().split('\n')
+}
+
+function registerMixedLegTests () {
+    it('gives the mixed view-change leg the same prepared root as BF6, at create, run and remove', function () {
+        const f = fixture()
+        try {
+            const run = runPhase(f, VIEW_CHANGE)
+            assert.strictEqual(run.status, 0, run.stderr)
+            const args = fs.readFileSync(f.log, 'utf8')
+            assert.match(args, /BF6_MIXED_HUB_ROOT=/)
+            assert.match(args, /xca71\/bf6-mixed\/am-proof-1/)
+            const text = fs.readFileSync(DRIVER, 'utf8')
+            assert.strictEqual(text.split('if is_mixed_leg; then').length - 1, 3, 'create, run and remove all gate on is_mixed_leg')
+            assert.ok(text.includes('view_change_leg=' + VIEW_CHANGE))
+        } finally {
+            fs.rmSync(f.root, { recursive: true, force: true })
+        }
+    })
 }
 
 function registerPhaseTests () {
@@ -360,6 +379,7 @@ function registerHubFailoverPortTests () {
 
 describe('attest-mirror concrete stack driver', function () {
     registerPhaseTests()
+    registerMixedLegTests()
     registerVolumeSweepTests()
     registerLookupScopeTests()
     registerSeedAndPathTests()

@@ -30,6 +30,7 @@
     "venue:clear-rollcall-outsiders": "E2E_STAKE_TEARDOWN=off E2E_REQUIRE_FEDERATION=1 XC_ROLLCALL_CLEAR_OUTSIDERS=1 mocha --timeout 0 --exit --require ./test/initial_check.test.js test/tools/rollcall_clear_outsiders.test.js",
     "venue:seed-attestation": "E2E_STAKE_TEARDOWN=off mocha --timeout 0 --exit --require ./test/initial_check.test.js test/tools/reseed_attestation_roster.test.js test/tools/reseed_attestation_roster.test/01_seed_the_attestation_roster_on_a_reset_chain.test.js",
     "test:attest-mirror": "node bin/run-attest-mirror.js 'test/attestMirror/*.test.js' 'test/attestMirror/barrier_family/*.test.js'",
+    "test:attest-mirror:view-change": "node bin/run-attest-mirror.js test/attestMirror/view_change/mixed_fleet_view_change.test.js",
     "test:bridge-rail": "mocha --timeout 0 --exit --require ./test/initial_check.test.js 'test/integration/bridge_rail_*.test.js' --ignore 'test/integration/bridge_rail_token.test.js' --ignore 'test/integration/bridge_rail_token.test/*.test.js' --ignore 'test/integration/bridge_rail_policy.test.js' --ignore 'test/integration/bridge_rail_policy.test/*.test.js'",
     "test:bridge-rail-token": "mocha --timeout 0 --exit --require ./test/initial_check.test.js test/integration/bridge_rail_token.test.js 'test/integration/bridge_rail_token.test/*.test.js'",
     "test:bridge-rail-policy": "mocha --timeout 0 --exit --require ./test/initial_check.test.js test/integration/bridge_rail_policy.test.js 'test/integration/bridge_rail_policy.test/*.test.js'",
