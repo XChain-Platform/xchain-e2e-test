@@ -68,6 +68,9 @@ configure_doge_federation_hub() {
         'services:' \
         '  hub:' \
         '    environment:' \
+        '      HUB_NETWORK: regtest' \
+        '      ORACLE_EPOCH_START: 1704067200000' \
+        '      P2P_VALIDATOR_ADDR: ws://hub:10001' \
         '      SIGNING_PRIVKEY_HEX: 0404040404040404040404040404040404040404040404040404040404040404' \
         '      DOGE_INDEXER_URL: http://doge-indexer:3004' > "$hub_override"
     docker compose --env-file "${stack_dir}/.env" -p "$project" \

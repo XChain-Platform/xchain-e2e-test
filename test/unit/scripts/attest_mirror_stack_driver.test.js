@@ -297,6 +297,9 @@ function registerDogeFederationStackTests () {
                 assert.strictEqual(compose.length, 1, leg)
                 assert.match(compose[0], /up -d --wait hub$/)
                 const override = fs.readFileSync(path.join(f.root, 'xca71', 'compose.bridge-hub.yml'), 'utf8')
+                assert.match(override, /HUB_NETWORK: regtest/)
+                assert.match(override, /ORACLE_EPOCH_START: 1704067200000/)
+                assert.match(override, /P2P_VALIDATOR_ADDR: ws:\/\/hub:10001/)
                 assert.match(override, new RegExp('SIGNING_PRIVKEY_HEX: ' + DOGE_FEDERATION_HUB_SEED))
                 assert.match(override, /DOGE_INDEXER_URL: http:\/\/doge-indexer:3004/)
             } finally {
