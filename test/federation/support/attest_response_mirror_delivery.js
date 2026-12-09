@@ -16,6 +16,10 @@ const RESPONSE_COLUMNS = Object.freeze([
     'widen', 'batch_action_index', 'finalized_at'
 ])
 
+const REGTEST_RESPONSE_MIRROR_CONFIG = Object.freeze({
+    ATTEST_RESPONSE_FORWARD_S_OVERRIDE: 2
+})
+
 function delay(ms) {
     return new Promise((resolve) => setTimeout(resolve, ms))
 }
@@ -71,4 +75,9 @@ async function mirrorResponseToIndexer(indexerDatabase, row) {
     }
 }
 
-module.exports = { RESPONSE_COLUMNS, waitForHubResponseRows, mirrorResponseToIndexer }
+module.exports = {
+    REGTEST_RESPONSE_MIRROR_CONFIG,
+    RESPONSE_COLUMNS,
+    waitForHubResponseRows,
+    mirrorResponseToIndexer
+}

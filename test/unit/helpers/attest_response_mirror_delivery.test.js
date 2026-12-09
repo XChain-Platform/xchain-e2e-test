@@ -12,6 +12,7 @@
 const assert = require('assert')
 
 const {
+    REGTEST_RESPONSE_MIRROR_CONFIG,
     RESPONSE_COLUMNS,
     waitForHubResponseRows,
     mirrorResponseToIndexer
@@ -40,6 +41,12 @@ function responseRow(id, requestId) {
 }
 
 describe('attest response mirror delivery', function () {
+    it('shortens the signed response margin for a mined regtest callback', function () {
+        assert.deepStrictEqual(REGTEST_RESPONSE_MIRROR_CONFIG, {
+            ATTEST_RESPONSE_FORWARD_S_OVERRIDE: 2
+        })
+    })
+
     it('waits until every hub holds the finalized response row', async function () {
         const requestId = 'B'.repeat(64)
         const calls = [0, 0]

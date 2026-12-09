@@ -83,6 +83,7 @@ const vmHelper = require('../helpers/vmHelper')
 const { MultiValidatorHub } = require('../helpers/multiValidatorHubHelper')
 const { requireFederationEnv, assertCleanValidatorSet } = require('../helpers/federationGuards')
 const {
+    REGTEST_RESPONSE_MIRROR_CONFIG,
     waitForHubResponseRows,
     mirrorResponseToIndexer
 } = require('./support/attest_response_mirror_delivery')
@@ -147,7 +148,10 @@ async function startHttpServer() {
 async function startAndStakeHubs() {
     // 2) Bring up three in-process hubs. Each gets its own DB + P2P port
     //    + Ed25519 signing key.
-    mvh = new MultiValidatorHub({ count: 3 })
+    mvh = new MultiValidatorHub({
+        count: 3,
+        extraP2pConfig: REGTEST_RESPONSE_MIRROR_CONFIG
+    })
     await mvh.start()
     const pubkeys = mvh.getPubkeys()
 
