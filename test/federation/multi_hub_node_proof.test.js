@@ -53,6 +53,8 @@ const dotenv = require('dotenv')
 dotenv.config({ quiet: true })
 
 const assert = require('assert')
+const fs = require('fs')
+const path = require('path')
 
 const {
     FIXED_SEEDS,
@@ -68,6 +70,7 @@ const stakeHelper        = require('../helpers/stakeHelper')
 const gasHelper          = require('../helpers/gasHelper')
 const transactionHelper  = require('../helpers/core/transactionHelper')
 const { MultiValidatorHub, ValidatorIdentity } = require('../helpers/multiValidatorHubHelper')
+const drill = require('../helpers/node_proof_drill')
 const { requireFederationEnv, assertCleanValidatorSet } = require('../helpers/federationGuards')
 
 // Regtest bitcoind JSON-RPC endpoint (with creds) the FULL hubs answer from.
@@ -121,6 +124,12 @@ let mvh        = null
 let identities = null
 let fullPubkeys = []   // hubs 0,1
 let lightPubkey = null // hub 2
+let legPaths   = null  // per-leg spend log, spend-state and log directories
+let consoleTee = null  // leg-wide capture of every in-process hub's output
+
+function fullNodeEngines() {
+    return mvh.hubs.map(hub => hub.getFullNodeChallenge && hub.getFullNodeChallenge()).filter(Boolean)
+}
 
 async function startNodeProofHubs() {
     // Fixed (deterministic) identities so GENESIS_VERIFIERS can name the two
@@ -135,8 +144,13 @@ async function startNodeProofHubs() {
     console.log('NODEPROOF genesis verifiers:')
     console.log('  ' + fullPubkeys.join(','))
 
+    // Fresh spend log and spend-state per hub per leg: a reused log makes a later
+    // leg refuse a repeated epoch height as already spent.
+    legPaths = drill.createLegPaths({ hubCount: 3 })
+    consoleTee = drill.teeConsole(path.join(legPaths.logDir, 'hubs.log'))
     mvh = new MultiValidatorHub({
         count: 3,
+        perHubP2pConfig: index => drill.hubSpendConfig(legPaths, index),
         identities,
         fullnode: Object.assign({}, FULLNODE_CFG, { GENESIS_VERIFIERS: fullPubkeys }),
         // Hubs 0,1 = full (coin RPC); hub 2 = light (no coin node).
@@ -144,6 +158,9 @@ async function startNodeProofHubs() {
     })
     await mvh.start()
     await mvh.synchronizeNodeProofPollers()
+    drill.assertNoEpochsPreSpent(
+        fs.readFileSync(path.join(legPaths.logDir, 'hubs.log'), 'utf8'),
+        fullNodeEngines())
 }
 
 async function stakeNodeProofClaimants() {
@@ -203,11 +220,16 @@ async function setupNodeProof() {
     await configureNodeProofPublisher()
 }
 
+// Hub output and spend artifacts are captured before the hubs stop, so a missed
+// verdict can be diagnosed from the leg's own log directory.
 async function teardownNodeProof() {
+    if (mvh && legPaths) drill.captureHubArtifacts(fullNodeEngines(), legPaths)
     if (mvh) {
         await mvh.stop()
         await mvh.dropDatabases()
     }
+    if (consoleTee) consoleTee.stop()
+    consoleTee = null
 }
 
 async function verifiesFullValidators() {
@@ -251,6 +273,43 @@ async function mineToNextEpoch() {
     if (blocks > 0) await regtestMinerConnector.generateBlocks(blocks)
 }
 
+async function passingEpochsByPubkey() {
+    const rows = await internalIdxQuery(`SELECT ip.pubkey AS pubkey, COUNT(DISTINCT fv.epoch_height) AS epochs
+                       FROM full_node_verifications fv
+                       JOIN index_pubkeys ip ON ip.id = fv.signing_pubkey_id
+                      WHERE fv.passed = 1
+                      GROUP BY ip.pubkey`, [])
+    return new Map(rows.map(r => [String(r.pubkey).toLowerCase(), Number(r.epochs)]))
+}
+
+async function verdictLanded(epoch) {
+    const rows = await internalIdxQuery(
+        'SELECT COUNT(*) AS n FROM full_node_verifications WHERE epoch_height = ? AND passed = 1', [epoch])
+    return Number(rows[0].n) > 0
+}
+
+// One epoch: mine to the boundary, wait (mining nothing) for the hubs to open the
+// challenge, then mine one block at a time inside the accept window until the
+// verdict lands. Racing past the window strands the verdict.
+async function driveOneEpoch() {
+    const engines = fullNodeEngines()
+    const before = drill.newestRoundEpoch(engines)
+    await mineToNextEpoch()
+    const epoch = await drill.waitWithoutMining(() => {
+        const newest = drill.newestRoundEpoch(engines)
+        return newest !== null && (before === null || newest > before) ? newest : null
+    }, { timeoutMs: 60000, pollMs: 1000 })
+    if (epoch === null) return
+    const budget = drill.verdictMineBudget(
+        drill.resolveAcceptWindow(engines, FULLNODE_CFG.VERDICT_ACCEPT_WINDOW_BLOCKS))
+    await drill.mineUntilVerdict({
+        budget,
+        mineOne: () => regtestMinerConnector.generateBlocks(1),
+        verdictLanded: () => verdictLanded(epoch),
+        settle: () => new Promise(r => setTimeout(r, 2000)),
+    })
+}
+
 async function accruesFullHubVerdicts() {
         // Reward-only model: there is NO slashing. The full-node reward tranche is
         // gated on a PARTICIPATION RATE over a trailing window (db.getFullNodeParticipation
@@ -260,22 +319,14 @@ async function accruesFullHubVerdicts() {
         // DISTINCT-epoch passes for a positive pass-rate. Mine across several epochs and
         // assert that participation gap directly (the input the reward gate reads).
         const wantFull = fullPubkeys.map(p => p.toLowerCase())
-        // DISTINCT passing epochs per pubkey = the participation numerator.
-        const sql = `SELECT ip.pubkey AS pubkey, COUNT(DISTINCT fv.epoch_height) AS epochs
-                       FROM full_node_verifications fv
-                       JOIN index_pubkeys ip ON ip.id = fv.signing_pubkey_id
-                      WHERE fv.passed = 1
-                      GROUP BY ip.pubkey`
         let byPubkey = new Map()
         const deadline = Date.now() + 240000
         while (Date.now() < deadline) {
-            const rows = await internalIdxQuery(sql, [])
-            byPubkey = new Map(rows.map(r => [String(r.pubkey).toLowerCase(), Number(r.epochs)]))
+            byPubkey = await passingEpochsByPubkey()
             if (wantFull.every(pk => (byPubkey.get(pk) || 0) >= 2)) break
-            await mineToNextEpoch()
-            await regtestMinerConnector.generateBlocks(1)   // advance the tip so the engine ticks
-            await new Promise(r => setTimeout(r, 2000))
+            await driveOneEpoch()
         }
+        byPubkey = await passingEpochsByPubkey()
         for (const pk of wantFull) {
             assert((byPubkey.get(pk) || 0) >= 2,
                 'FULL validator should accrue ≥2 passing epochs (positive pass-rate): ' + pk.slice(0, 16) + '...')

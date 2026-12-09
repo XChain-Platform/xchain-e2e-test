@@ -269,6 +269,9 @@ class MultiValidatorHub {
         // ATTESTATION_ROUND_TIMEOUT_MS for the outage/rotation drills) without
         // widening the constructor per knob.
         this.extraP2pConfig = opts.extraP2pConfig || null;
+        // Per-hub p2pConfig keys: `(index) => object`, merged after extraP2pConfig, for
+        // settings that must differ per hub (a private data directory or spend log).
+        this.perHubP2pConfig = typeof opts.perHubP2pConfig === 'function' ? opts.perHubP2pConfig : null;
 
         // Per-IP inbound connection cap. In-process meshes put every validator on
         // 127.0.0.1, so PeerManager's production default (3) throttles the mesh at
@@ -357,6 +360,7 @@ class MultiValidatorHub {
             };
 
             if (this.extraP2pConfig) Object.assign(p2pConfig, this.extraP2pConfig);
+            if (this.perHubP2pConfig) Object.assign(p2pConfig, this.perHubP2pConfig(i));
 
             // Full-node tier: inject the FULLNODE block + this hub's coin RPC (per
             // index). A hub with no coinRpcUrls entry is a light validator.
