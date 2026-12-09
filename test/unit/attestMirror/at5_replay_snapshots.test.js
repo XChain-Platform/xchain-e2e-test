@@ -15,7 +15,7 @@ const assert = require('assert')
 const {
     planAnchors, waitForReplayAttestationSnapshots, snapshotWaitHook,
 } = require('../../attestMirror/helpers/at5ReplaySnapshots')
-const { replayVenueOpts } = require('../../attestMirror/at5_batch_replay.test/chain_only_replay.test.js')
+const { replayVenueOpts, btcReplayVenueOpts } = require('../../attestMirror/at5_batch_replay.test/chain_only_replay.test.js')
 const { AttestMirrorVenue, buildHubEnv } = require('../../helpers/attestMirrorVenue')
 
 const rows = (...blocks) => blocks.map((b) => ({ snapshot_block: b }))
@@ -51,6 +51,30 @@ describe('AT5 chain-only replay: keyless hub', function () {
         assert.throws(() => buildHubEnv(spec), /privkeyHex/)
     })
 
+})
+
+describe('AT5 chain-only replay: attached BTC replay prices', function () {
+    function ownerReplay () {
+        const owner = new AttestMirrorVenue(replayVenueOpts({ venue: new AttestMirrorVenue({ label: 'live' }) }))
+        owner.hubs = [{ index: 0, apiUrl: 'http://127.0.0.1:1', dbName: 'at5chain_Hub0' }]
+        owner.hubDb = { host: '127.0.0.1', port: '13306', user: 'u', pass: 'p' }
+        return owner
+    }
+
+    it('seeds the attached BTC replay hub with the pairs the venue price barrier waits for', async function () {
+        const owner = ownerReplay()
+        const btc = new AttestMirrorVenue(btcReplayVenueOpts(owner))
+        const written = []
+        btc.hubs = btc.attachHubs.slice()
+        btc['_conn'] = { query: async (sql, args) => { written.push({ sql, args }) } }
+
+        assert.strictEqual(btc.seedAttachedHubPrices, true)
+        await btc['_seedHubPrices']()
+
+        const pairs = new Set(written.map((w) => w.args[1]))
+        assert.deepStrictEqual([...pairs].sort(), ['BTC/USD', 'XCHAIN/USD'])
+        assert.ok(written.every((w) => w.sql.includes('at5chain_Hub0')))
+    })
 })
 
 describe('AT5 chain-only replay: snapshot wait', function () {

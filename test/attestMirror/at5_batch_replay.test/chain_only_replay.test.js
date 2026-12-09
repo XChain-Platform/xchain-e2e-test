@@ -57,11 +57,17 @@ async function settleMirrorFedRows (ctx, ids) {
     }
 }
 
-async function startBtcReplay (ctx, dogeVenue) {
-    const opts = attachedCoinVenueOpts(dogeVenue, {
+// The attached hub is keyless and publishes no oracle round, so the BTC pair is seeded
+// the way every other attached venue seeds its own.
+function btcReplayVenueOpts (dogeVenue) {
+    return attachedCoinVenueOpts(dogeVenue, {
         coin: 'bitcoin', label: 'at5chainbtc', indexerCount: 1,
-        venue: { replayChain: true, freshIndexers: true, chainOnlyIndexers: [0] },
+        venue: { replayChain: true, freshIndexers: true, chainOnlyIndexers: [0], seedAttachedHubPrices: true },
     })
+}
+
+async function startBtcReplay (ctx, dogeVenue) {
+    const opts = btcReplayVenueOpts(dogeVenue)
     const venue = new AttestMirrorVenue(opts)
     ctx.chainBtcVenue = venue
     const up = await venue.start()
@@ -100,4 +106,4 @@ async function runChainOnlyReplayCase (ctx) {
     console.log('AT5: chain-only DOGE and BTC replays matched every carried callback with 0 mismatches')
 }
 
-module.exports = { runChainOnlyReplayCase, replayVenueOpts }
+module.exports = { runChainOnlyReplayCase, replayVenueOpts, btcReplayVenueOpts }
