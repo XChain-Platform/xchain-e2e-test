@@ -23,6 +23,12 @@ const LEG_DIRS = [
     path.join('test', 'attestMirror'),
     path.join('test', 'attestMirror', 'barrier_family'),
 ]
+// Legs run only when named: a list with no arguments never walks these, so a
+// leg that needs extra venue setup stays out of every default run.
+const OPT_IN_LEG_DIRS = [
+    path.join('test', 'attestMirror', 'view_change'),
+]
+const namedLegDir = (dir) => LEG_DIRS.includes(dir) || OPT_IN_LEG_DIRS.includes(dir)
 
 function listLegs (root, requested) {
     if (requested.length > 0) {
@@ -33,14 +39,14 @@ function listLegs (root, requested) {
                 'attest-mirror leg must be inside the repository: ' + value)
             if (path.basename(relative) === '*.test.js') {
                 const dir = path.dirname(relative)
-                assert.ok(LEG_DIRS.includes(dir), 'attest-mirror glob is outside the leg directories: ' + value)
+                assert.ok(namedLegDir(dir), 'attest-mirror glob is outside the leg directories: ' + value)
                 for (const name of fs.readdirSync(path.join(root, dir))) {
                     if (name.endsWith('.test.js')) legs.push(path.join(dir, name))
                 }
                 continue
             }
             const absolute = path.join(root, relative)
-            assert.ok(LEG_DIRS.includes(path.dirname(relative)),
+            assert.ok(namedLegDir(path.dirname(relative)),
                 'attest-mirror leg is outside the leg directories: ' + value)
             assert.ok(fs.statSync(absolute).isFile() && relative.endsWith('.test.js'),
                 'attest-mirror leg is not a test file: ' + value)
@@ -255,7 +261,7 @@ async function main () {
     if (failed.length > 0) process.exitCode = Math.min(failed.length, 255)
 }
 
-module.exports = { MAX_CONCURRENCY, LEG_DIRS, listLegs, concurrencyFrom, driverCommand, runDriver, runLeg, runAll }
+module.exports = { MAX_CONCURRENCY, LEG_DIRS, OPT_IN_LEG_DIRS, listLegs, concurrencyFrom, driverCommand, runDriver, runLeg, runAll }
 
 if (require.main === module) {
     main().catch((error) => {
