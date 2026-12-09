@@ -145,8 +145,41 @@ function registerDogeConfigTests() {
     })
 }
 
+function registerNotLeaderTests() {
+    const leaderRefusal = { error: 'Not the leader for seq 1 (leader: 127.0.0.1:63411)' }
+
+    it('writes the node-local config to the database of a hub that refused as a non-leader', async function () {
+        const fixture = dogeConfigFixture()
+        fixture.venue.hubs[1].connector['_call'] = async () => leaderRefusal
+
+        await fixture.module.configureDogeReconcileIndexer(fixture.venue, {
+            indexers: [{ apiUrl: 'http://127.0.0.1:63434' }],
+        })
+
+        const writes = fixture.calls.filter((entry) => /^INSERT INTO configs/.test(entry.sql))
+        assert.deepStrictEqual(writes.map((entry) => entry.dbName), ['hub-1', 'hub-1'])
+        assert.deepStrictEqual(writes.map((entry) => entry.params), [
+            ['dogecoin', 'regtest', 'xchain-indexer', 'host', '127.0.0.1'],
+            ['dogecoin', 'regtest', 'xchain-indexer', 'port', '63434'],
+        ])
+    })
+
+    it('does not write locally for any other refusal and reports the hub', async function () {
+        const fixture = dogeConfigFixture()
+        fixture.venue.hubs[0].connector['_call'] = async () => ({ error: 'bad config' })
+
+        await assert.rejects(
+            fixture.module.configureDogeReconcileIndexer(fixture.venue, {
+                indexers: [{ apiUrl: 'http://127.0.0.1:63434' }],
+            }),
+            /hub\(s\) refused the attached DOGE indexer config.*bad config/)
+        assert.strictEqual(fixture.calls.filter((entry) => /^INSERT/.test(entry.sql)).length, 0)
+    })
+}
+
 describe('hubs reading', function () {
     registerComposeTests()
     registerReadTests()
     registerDogeConfigTests()
+    registerNotLeaderTests()
 })

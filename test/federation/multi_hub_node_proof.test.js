@@ -57,6 +57,7 @@ const assert = require('assert')
 const {
     FIXED_SEEDS,
     assertGenesisVerifierIdentities,
+    blocksToNextEpoch,
     seedGenesisVerifierEnv,
 } = require('../helpers/nodeProofIdentities')
 // Seed verifier identities before hub modules snapshot their bootstrap environment.
@@ -240,6 +241,16 @@ async function verifiesFullValidators() {
             'LIGHT validator (no coin node) must NOT be verified')
 }
 
+// A second passing epoch exists only once the tip crosses the next epoch boundary,
+// which is a whole interval past the first; mine that distance in one step.
+async function mineToNextEpoch() {
+    const rows = await internalIdxQuery(
+        'SELECT MAX(epoch_height) AS epoch FROM full_node_verifications WHERE passed = 1', [])
+    const last = rows && rows[0] && rows[0].epoch !== null ? Number(rows[0].epoch) : null
+    const blocks = blocksToNextEpoch(Number(await nodeConnector.getBlockCount()), last)
+    if (blocks > 0) await regtestMinerConnector.generateBlocks(blocks)
+}
+
 async function accruesFullHubVerdicts() {
         // Reward-only model: there is NO slashing. The full-node reward tranche is
         // gated on a PARTICIPATION RATE over a trailing window (db.getFullNodeParticipation
@@ -261,6 +272,7 @@ async function accruesFullHubVerdicts() {
             const rows = await internalIdxQuery(sql, [])
             byPubkey = new Map(rows.map(r => [String(r.pubkey).toLowerCase(), Number(r.epochs)]))
             if (wantFull.every(pk => (byPubkey.get(pk) || 0) >= 2)) break
+            await mineToNextEpoch()
             await regtestMinerConnector.generateBlocks(1)   // advance the tip so the engine ticks
             await new Promise(r => setTimeout(r, 2000))
         }

@@ -16,6 +16,7 @@ const fs = require('fs')
 const Module = require('module')
 const path = require('path')
 const nodeTest = require('node:test')
+const yaml = require('js-yaml')
 
 const describe = global.describe || nodeTest.describe
 const it = global.it || nodeTest.it
@@ -28,16 +29,22 @@ const hubIdentity = require('../../../helpers/regtestHubIdentity')
 const EXPECTED_PUBKEY = hubIdentity.DOGE_FEDERATION_HUB_PUBKEY
 const HUB_VERSIONS = ['v1.0.0', 'develop']
 
-function dogeOverrideEnv () {
+function dogeOverrideBody () {
     const source = fs.readFileSync(DRIVER, 'utf8')
     const start = source.indexOf('configure_doge_federation_hub() {')
     const end = source.indexOf('\n}', start)
     assert.notStrictEqual(start, -1, 'DOGE hub override function is missing')
-    const env = {}
-    for (const match of source.slice(start, end).matchAll(/^\s*'      ([A-Z0-9_]+): ([^']+)'/gm)) {
-        env[match[1]] = match[2]
-    }
-    return env
+    return source.slice(start, end)
+}
+
+// The override file the driver prints, line for line, as compose reads it.
+function dogeOverrideYaml () {
+    const lines = [...dogeOverrideBody().matchAll(/^\s*'([^']*)'/gm)].map((match) => match[1])
+    return lines.join('\n') + '\n'
+}
+
+function dogeOverrideEnv () {
+    return yaml.load(dogeOverrideYaml()).services.hub.environment
 }
 
 // v1.0.0 is vendored under fixtures/ because CI siblings carry no tags or
@@ -109,6 +116,15 @@ function signedRegistry (identity) {
 }
 
 describe('attest mirror DOGE hub identity override', function () {
+    it('keeps every environment value a string, so the all-digit key survives compose', function () {
+        const env = dogeOverrideEnv()
+        for (const [name, value] of Object.entries(env)) {
+            assert.strictEqual(typeof value, 'string', name + ' parses as ' + typeof value)
+        }
+        assert.match(env.SIGNING_PRIVKEY_HEX, /^[0-9]{64}$/)
+        assert.strictEqual(env.SIGNING_PRIVKEY_HEX.length, 64)
+    })
+
     it('seats the dedicated identity loaded through each supported hub lifecycle', async function () {
         const env = dogeOverrideEnv()
         assert.strictEqual(env.HUB_NETWORK, 'regtest')

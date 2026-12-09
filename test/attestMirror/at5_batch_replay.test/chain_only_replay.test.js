@@ -17,6 +17,8 @@ const {
     APPLIED_FIELDS, diffRows, jsonSafe,
 } = require('../helpers/mirrorDrillWaits')
 const { DEADLINE_BLOCKS, BURIAL_BLOCKS } = require('./config.test.js')
+const { landResponseWindow } = require('./response_window.test.js')
+const { FALLBACK_PROVIDER, resolveChainOnlyIds } = require('../helpers/at5ChainOnlySource')
 
 function replayVenueOpts (ctx) {
     return {
@@ -85,9 +87,9 @@ async function assertReplayMatches (ctx, replay, ids) {
 }
 
 async function runChainOnlyReplayCase (ctx) {
-    assert.ok(ctx.responseWindow && ctx.responseWindow.ids,
-        'the response window case did not expose request ids for chain-only replay')
-    const ids = ctx.responseWindow.ids
+    const { source, ids } = await resolveChainOnlyIds(
+        ctx, () => landResponseWindow(ctx, FALLBACK_PROVIDER))
+    console.log('AT5: chain-only replay compares ' + ids.length + ' request(s) from the ' + source + ' source')
     const dogeReplay = await startDogeReplay(ctx)
     await waitForRebuiltRows(dogeReplay, ids)
     await settleMirrorFedRows(ctx, ids)

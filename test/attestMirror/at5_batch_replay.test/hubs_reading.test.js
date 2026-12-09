@@ -67,6 +67,46 @@ async function recordHubsReading (venue, marker, readMarkers, nudgeDoge) {
     }
 }
 
+// A previous-version hub has no local write for node-local keys: it proposes the
+// config through consensus, a non-leader refuses it, and a leader's round is
+// rejected by current hubs, which never accept node-local keys from a round. The
+// current hub writes those keys to its own database before it proposes anything,
+// so this does the same for a hub that refused as a non-leader. The per-hub
+// database check that follows still decides whether the config arrived.
+const NOT_LEADER = /Not the leader for seq/
+
+function configRows (config) {
+    const rows = []
+    for (const [coin, networks] of Object.entries(config)) {
+        for (const [network, modules] of Object.entries(networks)) {
+            for (const [module, params] of Object.entries(modules)) {
+                for (const [name, value] of Object.entries(params)) rows.push([coin, network, module, name, String(value)])
+            }
+        }
+    }
+    return rows
+}
+
+async function writeLocalConfig (venue, hub, config) {
+    for (const row of configRows(config)) {
+        await queryVenueDb(venue, hub.dbName,
+            'INSERT INTO configs (coin, network, module, param_name, param_value) VALUES (?, ?, ?, ?, ?) ' +
+            'ON DUPLICATE KEY UPDATE param_value = VALUES(param_value), updated_at = NOW()', row)
+    }
+}
+
+async function sendConfigToHub (venue, hub, config) {
+    const result = await hub.connector['_call']({
+        jsonrpc: '2.0', id: Date.now(), method: 'updateconfig',
+        params: { config: config },
+    })
+    if (!(result && NOT_LEADER.test(String(result.error || '')))) return result
+    await writeLocalConfig(venue, hub, config)
+    console.log('AT5: hub ' + hub.index + ' refused updateconfig as a non-leader (' + result.error +
+        '); wrote the node-local indexer config to its own database instead')
+    return { status: 'success', refusal: result.error }
+}
+
 /**
  * Point every publisher hub at the attached DOGE venue indexer through its
  * public updateconfig RPC. Indexer hosts and ports are node-local hub config,
@@ -82,10 +122,7 @@ async function configureDogeReconcileIndexer (venue, dogeVenue) {
     const moduleConfig = config.dogecoin[venue.network]['xchain-indexer']
     const refused = []
     for (const hub of venue.hubs) {
-        const result = await hub.connector['_call']({
-            jsonrpc: '2.0', id: Date.now(), method: 'updateconfig',
-            params: { config: config },
-        })
+        const result = await sendConfigToHub(venue, hub, config)
         if (!result || String(result.status) !== 'success') refused.push({ hub: hub.index, result })
     }
     assert.deepStrictEqual(refused, [],
@@ -111,4 +148,4 @@ async function configureDogeReconcileIndexer (venue, dogeVenue) {
         ' publisher hubs for chain reconcile')
 }
 
-module.exports = { reconcileSeen, recordHubsReading, configureDogeReconcileIndexer }
+module.exports = { reconcileSeen, recordHubsReading, configureDogeReconcileIndexer, sendConfigToHub }

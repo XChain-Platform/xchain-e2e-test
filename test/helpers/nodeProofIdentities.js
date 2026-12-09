@@ -38,7 +38,23 @@ function seedGenesisVerifierEnv (target = process.env) {
     target.FULLNODE_GENESIS_VERIFIERS = GENESIS_VERIFIERS.join(',')
 }
 
+// The registry fixes the NODEPROOF challenge cadence at 144 blocks, whatever
+// CHALLENGE_INTERVAL_BLOCKS an older checkout was handed, and a verdict exists
+// only for the epoch a tip crosses into. One block per poll never covers that
+// distance inside a poll deadline, so the drill mines the whole distance.
+const NODEPROOF_EPOCH_BLOCKS = 144
+
+// Blocks to mine so the tip reaches the epoch after the newest passing one. Zero
+// when no epoch has passed yet (the first boundary is already being worked) or
+// the tip is already there.
+function blocksToNextEpoch (tip, lastPassedEpoch, interval = NODEPROOF_EPOCH_BLOCKS) {
+    if (lastPassedEpoch === null || lastPassedEpoch === undefined) return 0
+    return Math.max(0, Number(lastPassedEpoch) + interval - Number(tip))
+}
+
 module.exports = {
+    NODEPROOF_EPOCH_BLOCKS,
+    blocksToNextEpoch,
     FIXED_SEEDS,
     GENESIS_VERIFIERS,
     assertGenesisVerifierIdentities,

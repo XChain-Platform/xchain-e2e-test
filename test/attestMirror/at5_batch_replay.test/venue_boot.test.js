@@ -25,6 +25,8 @@ const {
 } = require('../helpers/mirrorDrillFixture')
 const { configureDogeReconcileIndexer } = require('./hubs_reading.test.js')
 const { stageDogeSigner } = require('./signer.test.js')
+const { resolveAt5ChainOnlyReplay } = require('../helpers/at5ChainOnlyReplay')
+const { venueProviders, needsHttpFixture } = require('../helpers/at5ChainOnlySource')
 const { startTipFeed } = require('./tip_feed.test.js')
 const {
     HTTP_GET_BODY, REQUEST_REDUNDANCY, FORWARD_S, BATCH_WINDOW_S, CONTRACT_CODE,
@@ -35,12 +37,12 @@ const {
 /** Pick the response provider's serving side. Returns nothing; sets ctx.llm / ctx.testServer. */
 async function prepareProvider (ctx) {
     ctx.btcNode = nodeConnector
-    if (ctx.responseProvider === 'http_get') {
-        ctx.llm = { ok: true, why: null }
+    const chainOnly = resolveAt5ChainOnlyReplay(process.env).enabled
+    ctx.llm = ctx.responseProvider === 'http_get' ? { ok: true, why: null } : llmRunnableHere()
+    if (needsHttpFixture(ctx.responseProvider, chainOnly)) {
         ctx.testServer = await startAttestTestServer({ body: HTTP_GET_BODY, path: '/at5-response' })
-        console.log('AT5: explicit http_get response mode enabled with the local deterministic TLS fixture')
-    } else {
-        ctx.llm = llmRunnableHere()
+        console.log('AT5: http_get fixture up with the local deterministic TLS server' +
+            (ctx.responseProvider === 'http_get' ? ' (explicit http_get response mode)' : ' for the chain-only replay'))
     }
     if (ctx.responseProvider === 'llm' && !ctx.llm.ok) {
         console.log('AT5: the response-carrying window case will SKIP on this box.\n' + ctx.llm.why +
@@ -69,7 +71,8 @@ async function startHubVenue (ctx) {
     // stack the harness can adopt every eligible key for http_get. On a shared
     // chain an inaccessible eligible key makes this call refuse the run.
     const staked = await provisionDrillIdentities({
-        label: 'at5', count: 5, redundancy: REQUEST_REDUNDANCY, providers: [ctx.responseProvider],
+        label: 'at5', count: 5, redundancy: REQUEST_REDUNDANCY,
+        providers: venueProviders(ctx.responseProvider, resolveAt5ChainOnlyReplay(process.env).enabled),
     })
     // THE HUB CREDENTIAL TRAVELS WITH THE DRILL, not with the venue, and AT1
     // paid for that lesson: the venue builds each hub child's environment from
@@ -86,7 +89,8 @@ async function startHubVenue (ctx) {
         // BOTH, merged: the signer's WIF and the model credential are needed by
         // the same hub children, and passing either alone silently drops the other.
         hubExtraEnv: Object.assign({}, ctx.publisher.env,
-            ctx.responseProvider === 'http_get' ? ctx.testServer.hubEnv : forwardedHubCredentialEnv()),
+            ctx.responseProvider === 'http_get' ? {} : forwardedHubCredentialEnv(),
+            ctx.testServer ? ctx.testServer.hubEnv : {}),
     })
     ctx.up = await ctx.venue.start()
     if (!ctx.up) {

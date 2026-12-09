@@ -73,7 +73,7 @@ const { runResponseWindowCase } = require('./at5_batch_replay.test/response_wind
 const { runEmptyWindowCase } = require('./at5_batch_replay.test/empty_window.test.js')
 const { RESPONSE_PROVIDER } = require('./at5_batch_replay.test/config.test.js')
 const { runChainOnlyReplayCase } = require('./at5_batch_replay.test/chain_only_replay.test.js')
-const { resolveAt5ChainOnlyReplay } = require('./helpers/at5ChainOnlyReplay')
+const { resolveAt5ChainOnlyReplay, unavailableVenueOutcome } = require('./helpers/at5ChainOnlyReplay')
 
 const CHAIN_ONLY_REPLAY = resolveAt5ChainOnlyReplay(process.env)
 
@@ -108,12 +108,17 @@ async function tearDown(ctx) {
     await removeSignerDir(ctx)
 }
 
+function skipUnlessRequired(mocha, why) {
+    unavailableVenueOutcome(CHAIN_ONLY_REPLAY, why)
+    // Skip when the rail or venue is unavailable here; the callee logged why, and a required chain-only replay fails instead.
+    return mocha.skip()
+}
+
 async function bringUp(ctx, mocha) {
     await prepareProvider(ctx)
     // Skip when the DOGE regtest rail is unreachable; openDogeRail logs the cause.
-    if (!(await openDogeRail(ctx))) return mocha.skip()
-    // Skip when the drill venue cannot start here; bootDrill logs why it is unavailable.
-    if (!(await bootDrill(ctx))) return mocha.skip()
+    if (!(await openDogeRail(ctx))) return skipUnlessRequired(mocha, 'the DOGE regtest rail is unreachable')
+    if (!(await bootDrill(ctx))) return skipUnlessRequired(mocha, 'the drill venue could not start')
 }
 
 // Skipped, not passed, and not silently re-aimed at http_get. AT5's

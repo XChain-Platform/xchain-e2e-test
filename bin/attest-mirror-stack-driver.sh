@@ -64,15 +64,17 @@ is_doge_federation_leg() {
 
 configure_doge_federation_hub() {
     hub_override=${stack_dir}/compose.bridge-hub.yml
+    # Every value is a double-quoted string: the regtest key is all digits, and
+    # an unquoted one parses as a number that compose renders in exponent form.
     printf '%s\n' \
         'services:' \
         '  hub:' \
         '    environment:' \
-        '      HUB_NETWORK: regtest' \
-        '      ORACLE_EPOCH_START: 1704067200000' \
-        '      P2P_VALIDATOR_ADDR: ws://hub:10001' \
-        '      SIGNING_PRIVKEY_HEX: 0404040404040404040404040404040404040404040404040404040404040404' \
-        '      DOGE_INDEXER_URL: http://doge-indexer:3004' > "$hub_override"
+        '      HUB_NETWORK: "regtest"' \
+        '      ORACLE_EPOCH_START: "1704067200000"' \
+        '      P2P_VALIDATOR_ADDR: "ws://hub:10001"' \
+        '      SIGNING_PRIVKEY_HEX: "0404040404040404040404040404040404040404040404040404040404040404"' \
+        '      DOGE_INDEXER_URL: "http://doge-indexer:3004"' > "$hub_override"
     docker compose --env-file "${stack_dir}/.env" -p "$project" \
         -f "${stack_dir}/compose.yml" -f "$hub_override" up -d --wait hub
 }

@@ -12,7 +12,7 @@ const {
     hubDbSyncEnv, indexerHubDbPlan, resolveChainOnlyIndexers,
 } = require('../../helpers/attest_mirror_venue/chain_only')
 const {
-    resolveAt5ChainOnlyReplay,
+    resolveAt5ChainOnlyReplay, unavailableVenueOutcome,
 } = require('../../attestMirror/helpers/at5ChainOnlyReplay')
 
 describe('attestMirrorVenue: chain-only indexers', function () {
@@ -49,6 +49,20 @@ describe('attestMirrorVenue: chain-only indexers', function () {
 })
 
 describe('AT5 chain-only replay option', function () {
+    it('fails an unavailable venue when the replay is required and skips it otherwise', function () {
+        assert.strictEqual(unavailableVenueOutcome({ enabled: true, required: false }, 'x'), 'skip')
+        assert.strictEqual(unavailableVenueOutcome({ enabled: false, required: false }, 'x'), 'skip')
+        assert.throws(
+            () => unavailableVenueOutcome({ enabled: true, required: true }, 'the DOGE regtest rail is unreachable'),
+            /AT5_REQUIRE_CHAIN_ONLY_REPLAY=1 and the DOGE regtest rail is unreachable/)
+    })
+
+    it('routes both before-hook skips through that outcome', function () {
+        const source = fs.readFileSync(require.resolve('../../attestMirror/at5_batch_replay.test.js'), 'utf8')
+        assert.match(source, /unavailableVenueOutcome\(CHAIN_ONLY_REPLAY, why\)\n\s*\/\/[^\n]*\n\s*return mocha\.skip\(\)/)
+        assert.strictEqual(source.match(/skipUnlessRequired\(mocha, '/g).length, 2)
+    })
+
     it('is off by default and is explicit when enabled', function () {
         assert.deepStrictEqual(resolveAt5ChainOnlyReplay({}), { enabled: false, required: false })
         assert.deepStrictEqual(resolveAt5ChainOnlyReplay({ AT5_CHAIN_ONLY_REPLAY: '1' }),

@@ -11,7 +11,9 @@ const path = require('path')
 const {
     FIXED_SEEDS,
     GENESIS_VERIFIERS,
+    NODEPROOF_EPOCH_BLOCKS,
     assertGenesisVerifierIdentities,
+    blocksToNextEpoch,
     seedGenesisVerifierEnv,
 } = require('../../helpers/nodeProofIdentities')
 
@@ -46,5 +48,24 @@ describe('NODEPROOF fixed identities', function () {
         const hubLoad = source.indexOf("require('../helpers/multiValidatorHubHelper')")
         assert.ok(seed >= 0, 'NODEPROOF suite does not seed the hub registry environment')
         assert.ok(hubLoad > seed, 'NODEPROOF suite loads the hub harness before seeding its registry environment')
+    })
+})
+
+describe('NODEPROOF epoch driving', function () {
+    it('mines the whole distance from the tip to the epoch after the last passing one', function () {
+        assert.strictEqual(NODEPROOF_EPOCH_BLOCKS, 144)
+        assert.strictEqual(blocksToNextEpoch(150, 144), 138)
+        assert.strictEqual(blocksToNextEpoch(262, 144), 26)
+    })
+
+    it('mines nothing once the tip is at or past that epoch, or before any epoch passed', function () {
+        assert.strictEqual(blocksToNextEpoch(288, 144), 0)
+        assert.strictEqual(blocksToNextEpoch(300, 144), 0)
+        assert.strictEqual(blocksToNextEpoch(150, null), 0)
+        assert.strictEqual(blocksToNextEpoch(150, undefined), 0)
+    })
+
+    it('is what the accrual case uses to reach its second epoch', function () {
+        assert.match(fs.readFileSync(NODEPROOF_SUITE, 'utf8'), /blocksToNextEpoch\(/)
     })
 })

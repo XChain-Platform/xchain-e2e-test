@@ -23,4 +23,13 @@ function resolveAt5ChainOnlyReplay (env) {
     return { enabled: replay, required }
 }
 
-module.exports = { REPLAY_ENV, REQUIRE_ENV, resolveAt5ChainOnlyReplay }
+// What an unavailable venue does to the drill: a required replay turns the skip into
+// a failure, so a required run can never report its proof as pending.
+function unavailableVenueOutcome (replay, why) {
+    if (replay && replay.required) {
+        throw new Error('AT5: ' + REQUIRE_ENV + '=1 and ' + why + ', so the chain-only replay cannot run')
+    }
+    return 'skip'
+}
+
+module.exports = { REPLAY_ENV, REQUIRE_ENV, resolveAt5ChainOnlyReplay, unavailableVenueOutcome }
