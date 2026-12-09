@@ -72,6 +72,10 @@ const { prepareProvider, openDogeRail, bootDrill } = require('./at5_batch_replay
 const { runResponseWindowCase } = require('./at5_batch_replay.test/response_window.test.js')
 const { runEmptyWindowCase } = require('./at5_batch_replay.test/empty_window.test.js')
 const { RESPONSE_PROVIDER } = require('./at5_batch_replay.test/config.test.js')
+const { runChainOnlyReplayCase } = require('./at5_batch_replay.test/chain_only_replay.test.js')
+const { resolveAt5ChainOnlyReplay } = require('./helpers/at5ChainOnlyReplay')
+
+const CHAIN_ONLY_REPLAY = resolveAt5ChainOnlyReplay(process.env)
 
 // Everything the parts share. `tipFeeder` and `tipFeedBusy` are the live BTC tip
 // feeder and its re-entrancy latch; `btcNode` is the BTC connector as it stands
@@ -81,6 +85,7 @@ function newContext() {
         venue: null, dogeVenue: null, up: false, contract: null, publisher: null,
         dogeRail: null, testServer: null, llm: { ok: false, why: 'not probed' },
         responseProvider: RESPONSE_PROVIDER, tipFeeder: null, tipFeedBusy: false, btcNode: null,
+        responseWindow: null, chainDogeVenue: null, chainBtcVenue: null,
     }
 }
 
@@ -95,6 +100,8 @@ async function removeSignerDir(ctx) {
 async function tearDown(ctx) {
     if (ctx.tipFeeder) { clearInterval(ctx.tipFeeder); ctx.tipFeeder = null }
     // The attached venue first: its indexer follows a hub the owner is about to kill.
+    if (ctx.chainBtcVenue) await ctx.chainBtcVenue.stop()
+    if (ctx.chainDogeVenue) await ctx.chainDogeVenue.stop()
     if (ctx.dogeVenue) await ctx.dogeVenue.stop()
     if (ctx.venue) await ctx.venue.stop()
     if (ctx.testServer) await ctx.testServer.close()
@@ -132,8 +139,10 @@ async function landWindow(ctx, mocha) {
  *
  * The other dead-letter causes are byte-size rather than row count
  * (`ATTEST_BATCH_MAX_INFLATED_BYTES` at 1 MiB, reached at roughly 128 rows at
- * the body cap), so they are no cheaper. None of the three is overridable: they
- * are consensus constants with no environment seam, correctly.
+ * the body cap), so they are no cheaper. No override exists in v0.28.0, v1.0.0
+ * or develop. Adding one would change the consensus bound used by the wire parser,
+ * hub receiver and indexer reassembler, not just make the publisher close a smaller
+ * test window. There is no honest seam.
  *
  * WHAT COVERS IT INSTEAD, so this is a judgement rather than a hole: the hub's
  * own unit tier drives the publisher against a synthetic over-cap window and
@@ -144,45 +153,25 @@ async function landWindow(ctx, mocha) {
  * accept the unit coverage for this clause, or fund the hours.
  */
 function skipDeadLetter() {
-    it.skip('dead-letters an over-budget window loudly (needs 257 rounds: see comment)', async function () {
+    it.skip('dead-letters an over-budget window loudly (needs a seam, but there is no honest seam for the 256-row consensus cap)', async function () {
         assert.fail('unreachable: 257 attestation rounds in one window')
     })
 }
 
 /**
- * NEEDS A VENUE THIS HELPER DOES NOT BUILD, and the shape of it is worth naming
- * because it is a real gap rather than a hard one.
- *
- * The clause wants a FRESH CHAIN-ONLY node: a BTC indexer with its mirror
- * DISABLED, which advances only on batch coverage, rebuilds
- * `attestation_responses` from the v5/v6 bodies its DOGE side parses, and
- * re-derives every callback with zero mismatches against a mirror-fed node.
- *
- * `AttestMirrorVenue` stands up indexers that all follow a hub with
- * `HUB_DB_SYNC_ENABLED=true`; there is no option for a mirror-disabled member,
- * and adding one is not a one-line change, because such a node also needs its
- * own DOGE-side indexer to do the parsing and a hub to push the parsed rows to.
- * The road is real and shipped (`price/index.js`'s batch parse enqueues a hub push,
- * the hub validates and inserts, the ordinary mirror broadcast follows), so
- * what is missing is venue construction, not product.
- *
- * It also inherits the standing caveat that chain-only reconstruction still
- * needs a Bitcoin indexer for capability snapshots, which is why the clause
- * says "with its BTC indexer" rather than "from DOGE alone".
- *
- * Recommended as its own item rather than folded into this drill: a
- * `chainOnlyIndexers` option on the venue plus a DOGE-side child, then this case
- * is a comparison of two databases.
+ * The expensive replay is opt-in because it fresh-parses both DOGE and BTC from
+ * genesis. AT5_REQUIRE_CHAIN_ONLY_REPLAY=1 turns an absent option into a suite
+ * failure, which prevents a required release run from reporting this proof skipped.
  */
-function skipChainOnly() {
-    it.skip('rebuilds the mirror on a chain-only node with 0 mismatches (needs a venue option: see comment)',
-        async function () {
-            assert.fail('unreachable: the venue builds no mirror-disabled indexer')
-        })
+function chainOnlyCase(ctx) {
+    const register = CHAIN_ONLY_REPLAY.enabled ? it : it.skip
+    register('rebuilds the mirror on a chain-only node with 0 mismatches', async function () {
+        await runChainOnlyReplayCase(ctx)
+    })
 }
 
 describe('AT5: the responses of a window land on chain as one batch', function () {
-    this.timeout(120 * 60 * 1000)
+    this.timeout(300 * 60 * 1000)
     const ctx = newContext()
 
     before(async function () { await bringUp(ctx, this) })
@@ -197,5 +186,5 @@ describe('AT5: the responses of a window land on chain as one batch', function (
     })
 
     skipDeadLetter()
-    skipChainOnly()
+    chainOnlyCase(ctx)
 })

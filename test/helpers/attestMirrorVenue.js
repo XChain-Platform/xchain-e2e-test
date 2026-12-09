@@ -94,6 +94,11 @@ const { waitFor }              = require('./consensusWait');
 const { loadHubModule, ValidatorIdentity, pickFreePorts } = require('./multiValidatorHubHelper');
 const xchainPrice = require('./xchainPriceConstants');
 const { computeResponsibleSigners }  = require('./attestationHelper');
+const {
+    hubDbSyncEnv,
+    indexerHubDbPlan,
+    resolveChainOnlyIndexers
+} = require('./attest_mirror_venue/chain_only');
 // The credential layer, shared with the AT2 replay rig rather than copied: both
 // resolve the same stores in the same order, and two copies of that order drift.
 const {
@@ -1070,7 +1075,7 @@ function buildIndexerEnv(spec) {
         HUB_DB_NAME: String(s.mirrorDbName),
         HUB_DB_USER: String(s.db.user),
         HUB_DB_PASS: String(s.db.pass),
-        HUB_DB_SYNC_ENABLED: 'true',
+        HUB_DB_SYNC_ENABLED: hubDbSyncEnv(s.hubDbSyncEnabled),
         HUB_API_URL: String(s.hubApiUrl),
 
         // Carried for parity with the replay rig, which sets them. Measured
@@ -2212,6 +2217,8 @@ class AttestMirrorVenue {
      * @param opts.indexerEnv       `{0: {KEY: 'value'}}`, a per-INDEX env overlay applied
      *                              last; the only seam that can run two indexers on one
      *                              venue under different rules. See indexerEnvOverlay.
+     * @param opts.chainOnlyIndexers indexer numbers that read their followed hub database
+     *                              directly with mirror sync disabled. Default: none.
      * @param opts.forwardS         ATTEST_RESPONSE_FORWARD_S_OVERRIDE (default 5)
      * @param opts.batchWindowS     ATTEST_BATCH_WINDOW_S_OVERRIDE (default 30)
      * @param opts.graces           { attestResponse, price, oracle } seconds, default 0 each
@@ -2224,6 +2231,7 @@ class AttestMirrorVenue {
         this.label        = String(opts.label || 'attestmirror').replace(/[^A-Za-z0-9]/g, '');
         this.hubCount     = opts.hubCount     || DEFAULT_HUB_COUNT;
         this.indexerCount = opts.indexerCount || DEFAULT_INDEXER_COUNT;
+        this.chainOnlyIndexers = resolveChainOnlyIndexers(opts.chainOnlyIndexers, this.indexerCount);
         this.coin         = opts.coin    || 'bitcoin';
         // ATTACH MODE: `attachHubs` is another venue's `hubs` array. This venue then
         // spawns NO hubs and touches none at stop; it only spawns indexers (for ITS
@@ -2598,6 +2606,10 @@ class AttestMirrorVenue {
 
         for (let i = 0; i < this.indexerCount; i++) {
             const hub = this.hubs[followed[i]];
+            const mirrorDbName = dbName(DB_PREFIX + this.label +
+                (this.freshIndexers ? '_' + stamp : '') + '_Mirror' + i);
+            const hubDbPlan = indexerHubDbPlan(
+                hub.dbName, mirrorDbName, this.chainOnlyIndexers.has(i));
             const mirrorProxy = new HubDbMirrorProxy(proxyPorts[i], hub.apiPort,
                 this.label + '-mirror' + i);
             await mirrorProxy.start();
@@ -2640,7 +2652,9 @@ class AttestMirrorVenue {
                 // one costs only the blocks added since.
                 indexerDbName: dbName(DB_PREFIX + this.label + (this.freshIndexers ? '_' + stamp : '') +
                     (this.replayChain ? '_Rpl' : '') + '_Ixr' + i),
-                mirrorDbName:  dbName(DB_PREFIX + this.label + (this.freshIndexers ? '_' + stamp : '') + '_Mirror' + i),
+                mirrorDbName:  hubDbPlan.mirrorDbName,
+                hubDbSyncEnabled: hubDbPlan.hubDbSyncEnabled,
+                ownsMirrorDb: hubDbPlan.ownsMirrorDb,
                 proc: null,
                 connector: null
             });
@@ -3024,9 +3038,11 @@ class AttestMirrorVenue {
         // Reuse is kept where it pays: the `_Ixr` chain database is what saves
         // the genesis replay. The mirror holds only hub-authored state, which
         // MUST come from this run's hubs, so it is worth nothing across runs.
-        await this['_conn'].query('DROP DATABASE IF EXISTS `' + ident(ix.mirrorDbName, 'database name') + '`');
-        await this['_conn'].query('CREATE DATABASE `' + ident(ix.mirrorDbName, 'database name') + '`');
-        await this['_provisionMirrorSchema'](ix.mirrorDbName);
+        if (ix.ownsMirrorDb !== false) {
+            await this['_conn'].query('DROP DATABASE IF EXISTS `' + ident(ix.mirrorDbName, 'database name') + '`');
+            await this['_conn'].query('CREATE DATABASE `' + ident(ix.mirrorDbName, 'database name') + '`');
+            await this['_provisionMirrorSchema'](ix.mirrorDbName);
+        }
 
         const env = buildIndexerEnv({
             coin:    coinCode(this.coin),
@@ -3038,6 +3054,7 @@ class AttestMirrorVenue {
             // The followed hub's own key; an attached venue's records are the owner's,
             // so this follows the hubs it borrows too.
             hubFeedApiKey: (this.hubs.find((h) => h.index === ix.followsHub) || {}).feedKey,
+            hubDbSyncEnabled: ix.hubDbSyncEnabled,
             db:      { host: this.hubDb.host, port: this.hubDb.port, user: this.hubDb.user, pass: this.hubDb.pass },
             decoder: this['_live'].decoder,
             node:    this['_live'].node,
@@ -4153,7 +4170,9 @@ class AttestMirrorVenue {
             // drill. Hub databases are still dropped: their contents belong to the
             // federation this run spawned and mean nothing to the next.
             const names = []
-                .concat(this.freshIndexers ? this.indexers.map((ix) => ix.mirrorDbName) : [])
+                .concat(this.freshIndexers
+                    ? this.indexers.filter((ix) => ix.ownsMirrorDb !== false).map((ix) => ix.mirrorDbName)
+                    : [])
                 .concat(this.freshIndexers ? this.indexers.map((ix) => ix.indexerDbName) : [])
                 .concat(ownedHubs.map((h) => h.dbName));
             for (const name of names) {
@@ -4395,6 +4414,8 @@ module.exports = {
     secondCoinHubEnv,
     indexerEnvOverlay,
     mergeIndexerExtraEnv,
+    indexerHubDbPlan,
+    resolveChainOnlyIndexers,
     // The barrier family and the gap between it and the grace table the venue pins.
     MIRROR_BARRIERS,
     mirrorBarrierReasons,

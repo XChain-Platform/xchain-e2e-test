@@ -253,6 +253,8 @@ async function runResponseWindowCase (ctx) {
     await awaitSingleHead(ctx, marker)
     assertHeadCoverage(ctx, landed, marker)
     await awaitLinked(ctx, ids)
+    ctx.responseWindow = { ids: ids, marker: marker }
+    return ctx.responseWindow
 }
 
 module.exports = { runResponseWindowCase }
