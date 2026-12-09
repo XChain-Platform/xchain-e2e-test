@@ -16,8 +16,8 @@
   },
   "suiteTitleMap": {
     "path": "bin/pins/at1-suite-titles.json",
-    "sha256": "50b6d1493e45f918230fcd69ec1067b784fcfe32e2ce704035f1709833be4957",
+    "sha256": "1d44c1003ca7c4a89537b479fd2e1e08e33ac279397eb49f05d970710c65cbe5",
     "scripts": 72,
-    "titleSets": 353
+    "titleSets": 355
   }
 }
