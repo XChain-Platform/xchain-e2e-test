@@ -14,6 +14,11 @@ const SIGNING_SEED = DOGE_FEDERATION_HUB_SEED
 
 function fixtureDependencies(options, calls, indexerConnector, regtestMinerConnector) {
     return {
+        issueHelper: { sendIssueV0Waiting: async (...args) => {
+            calls.order.push('issue')
+            calls.issueArgs = args
+            options.tokenExists = true
+        } },
         hubIdentityProof: { assertRunningHubHoldsKey: async (pubkey) => {
             calls.prove += 1
             calls.provedPubkey = pubkey
@@ -28,9 +33,14 @@ function fixtureDependencies(options, calls, indexerConnector, regtestMinerConne
             withRail: async (rail, fn) => {
                 calls.withRail += 1
                 const saved = { indexerConnector: global.indexerConnector,
+                    indexerDatabase: global.indexerDatabase,
                     regtestMinerConnector: global.regtestMinerConnector }
                 global.indexerConnector = indexerConnector
                 global.regtestMinerConnector = regtestMinerConnector
+                global.indexerDatabase = { checkIssue: async (query) => {
+                    calls.checkIssue = query
+                    return Boolean(options.tokenExists)
+                } }
                 try { return await fn(rail) }
                 finally { Object.assign(global, saved) }
             },
@@ -41,6 +51,7 @@ function fixtureDependencies(options, calls, indexerConnector, regtestMinerConne
             return { address: 'btc-staker' }
         } },
         gasHelper: { ensureGasBalance: async (...args) => {
+            calls.order.push('fund')
             calls.fund += 1
             calls.fundArgs = args
         } },
@@ -58,7 +69,7 @@ function fixtureDependencies(options, calls, indexerConnector, regtestMinerConne
 
 function fixture(options = {}) {
     const calls = { createRail: 0, withRail: 0, prove: 0, address: 0, fund: 0,
-        stake: 0, reset: 0, mine: [], wait: [] }
+        stake: 0, reset: 0, mine: [], wait: [], order: [] }
     let reads = 0
     const member = { pubkey: PUBKEY, source: 'staker' }
     const indexerConnector = {
@@ -128,6 +139,23 @@ describe('bridgeFederationSetup', () => {
         assert.strictEqual(calls.prove, 1)
         assert.strictEqual(calls.createRail, 0)
         assert.strictEqual(calls.stake, 0)
+    })
+
+    it('creates the gas token before the first federation mint on a fresh stack', async () => {
+        const { calls, deps } = fixture()
+        helper.request()
+        await helper.setup({ deps })
+        assert.deepStrictEqual(calls.order, ['issue', 'fund'])
+        assert.deepStrictEqual(calls.checkIssue, { tick: 'XCHAIN', status: 'valid' })
+        assert.strictEqual(calls.issueArgs[2], 'XCHAIN')
+        assert.strictEqual(calls.issueArgs[7], 0, 'the token is an open faucet with no premint')
+    })
+
+    it('leaves an existing gas token alone', async () => {
+        const { calls, deps } = fixture({ tokenExists: true })
+        helper.request()
+        await helper.setup({ deps })
+        assert.deepStrictEqual(calls.order, ['fund'])
     })
 
     it('reuses the fixed member when it is already active', async () => {

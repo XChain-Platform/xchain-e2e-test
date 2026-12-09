@@ -1270,6 +1270,17 @@
       "1e96c116d6f79466e8318bada326867233d9de3c52eef1a2a31ea1cf453d0279",
       "85a5f72b86995eaaba739fca222fd0a7a2788337a92a88d558052bbd346c8fab"
     ],
+    "4180260d495687d0": [
+      "cfd0566a77a7503c18e9aa9b3db0bbecb5defc5c836e521b4d9a14e00a6675bf",
+      "c86249229bf2adf59045a30abba7948ca9ac0bc5cf8d7dc8f46ad2ced50ce6c9",
+      "8b397d1437bd9b5110bdc1397cf19dcf78e772ace8faa10bb6e51dd32e869b02",
+      "d24b129a3c1fdfe7e48ae773e14e3534c8f27345278605f6a6b3cdebf71ec95a",
+      "26fa6b0e2fddde70fb78f52a9f21fc2bf996e7e01db8a4e1097b91b5a5f6b322",
+      "6097fcdb6061db2e90b52045a44a905532791a7dc4b3163568a8429eb1626e20",
+      "fa0a09ef1c04c9acf452afadbd0372d08606f14c87a559bfb2ab70a77f7de257",
+      "87e0c0e312c2857f97d5a0be54b05333ba913570c1c9a2ec489af8492a51bae9",
+      "f701035e4f77205da8a59c3f590be4573997761d6bf608655fdb8cf95261ffcc"
+    ],
     "41b89aad386ffde8": [
       "309c1dc358fc53d4ed0ed8861d319d0fea9f2c65f6d0e3b38ea89a5f683c171f",
       "4856726ab7e0bf9f08bdd3aa695a7c6142f1e21e53c571a16ec2bf4afcfb2745"
@@ -3399,15 +3410,6 @@
       "e5869f4113c9624e54a1c04769087fc7681d1e8f2a034cb341973a28eeb01d49",
       "51856d170ef5dec55753c870a259bdb6f338c32ec4b952ffca8013885213205a"
     ],
-    "bf40f8ae5d73a3a7": [
-      "c86249229bf2adf59045a30abba7948ca9ac0bc5cf8d7dc8f46ad2ced50ce6c9",
-      "8b397d1437bd9b5110bdc1397cf19dcf78e772ace8faa10bb6e51dd32e869b02",
-      "d24b129a3c1fdfe7e48ae773e14e3534c8f27345278605f6a6b3cdebf71ec95a",
-      "6097fcdb6061db2e90b52045a44a905532791a7dc4b3163568a8429eb1626e20",
-      "fa0a09ef1c04c9acf452afadbd0372d08606f14c87a559bfb2ab70a77f7de257",
-      "87e0c0e312c2857f97d5a0be54b05333ba913570c1c9a2ec489af8492a51bae9",
-      "f701035e4f77205da8a59c3f590be4573997761d6bf608655fdb8cf95261ffcc"
-    ],
     "c08704c45265e68a": [
       "7326b60e017cdd72ab0e568f532d9c6850b6df6fa0194bc1f6f4e26254b64381",
       "db8baa1d41ff1728a3a0e9426f1f96b87e187c359903159f33369bba60659001",
@@ -5152,7 +5154,7 @@
     },
     "test:unit": {
       "fileCount": 317,
-      "titleCount": 3498,
+      "titleCount": 3500,
       "files": {
         "test/unit/actions/attestation_cap_suites_drift.test.js": "fe19207fdccb77f4",
         "test/unit/actions/batch_issuance_fee_fixture_lazy_helpers.test.js": "1409486175df4564",
@@ -5217,7 +5219,7 @@
         "test/unit/helpers/batchHelper.test.js": "63382a678c25705e",
         "test/unit/helpers/before_all_teardown.test.js": "207f33c0b03a5cfc",
         "test/unit/helpers/bf5_fresh_indexers.test.js": "3e336be44421f72e",
-        "test/unit/helpers/bridgeFederationSetup.test.js": "bf40f8ae5d73a3a7",
+        "test/unit/helpers/bridgeFederationSetup.test.js": "4180260d495687d0",
         "test/unit/helpers/bridgeRailMinerPause.test.js": "45177e61109dcb64",
         "test/unit/helpers/bridgeRailVenue.test.js": "cb5bdea242991ae1",
         "test/unit/helpers/bridgeRailVenue_ltc.test.js": "a931231cec78b5f5",
