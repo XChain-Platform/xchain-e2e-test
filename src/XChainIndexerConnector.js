@@ -112,29 +112,10 @@ class XChainIndexerConnector {
     // The sibling RegtestMinerConnector.unwrap enforces the same contract for
     // the same reason; this is that contract applied to the indexer.
     async call(method, params){
-        return this.requestResult(method, params, this.apiKey, false)
-    }
-
-    async callExactFeeQuote(params){
-        return this.call('feequoteexact', params)
-    }
-
-    // Call a public method without credentials and preserve a method-level
-    // refusal so a test can assert its complete result envelope.
-    async callPublicResult(method, params){
-        return this.requestResult(method, params, null, true)
-    }
-
-    async requestResult(method, params, apiKey, allowResultError){
-        const data = {
-            jsonrpc: '2.0',
-            method: method,
-            params: params,
-            id: 1
-        }
+        const data = this.requestData(method, params)
         let response = null
         try {
-            const config = apiKey ? { headers: { 'x-api-key': apiKey } } : {}
+            const config = this.apiKey ? { headers: { 'x-api-key': this.apiKey } } : {}
             response = await axios.post(this.url, data, config)
         } catch (err) {
             // A gated method answers 401 with an RPC error BODY, and axios rejects
@@ -147,11 +128,44 @@ class XChainIndexerConnector {
             logger.info('Indexer ' + this.url + ' ' + method + ' failed: ' + (err.code || err.message))
             return null
         }
-        if (response.data && response.data.error) {
-            const err = response.data.error
+        return this.resultFromData(response.data, false)
+    }
+
+    async callExactFeeQuote(params){
+        return this.call('feequoteexact', params)
+    }
+
+    // Call a public method without credentials and preserve a method-level
+    // refusal so a test can assert its complete result envelope.
+    async callPublicResult(method, params){
+        const data = this.requestData(method, params)
+        let response = null
+        try {
+            response = await axios.post(this.url, data, {})
+        } catch (err) {
+            const refusal = serviceRefusal(err)
+            if(refusal) throw new Error('Indexer refused ' + method + ': ' + refusal)
+            logger.info('Indexer ' + this.url + ' ' + method + ' failed: ' + (err.code || err.message))
+            return null
+        }
+        return this.resultFromData(response.data, true)
+    }
+
+    requestData(method, params){
+        return {
+            jsonrpc: '2.0',
+            method: method,
+            params: params,
+            id: 1
+        }
+    }
+
+    resultFromData(data, allowResultError){
+        if (data && data.error) {
+            const err = data.error
             throw new Error(typeof err === 'object' ? (err.message || JSON.stringify(err)) : String(err))
         }
-        const result = response.data ? response.data.result : undefined
+        const result = data ? data.result : undefined
         if (!allowResultError && result && typeof result === 'object' && result.error) {
             throw new Error(String(result.error))
         }
