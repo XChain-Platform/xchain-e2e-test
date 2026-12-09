@@ -10,11 +10,7 @@
 
 const FALLBACK_PROVIDER = 'http_get'
 
-/**
- * Providers the venue declares at boot. The chain-only replay lands its own window
- * through the deterministic http_get fixture, so the roster has to clear that
- * provider's floor whatever the main drive uses.
- */
+// Declare the boot providers (http_get is added so the replay's own window clears its floor).
 function venueProviders (responseProvider, chainOnlyEnabled) {
     const providers = [responseProvider]
     if (chainOnlyEnabled && responseProvider !== FALLBACK_PROVIDER) providers.push(FALLBACK_PROVIDER)
@@ -26,11 +22,7 @@ function needsHttpFixture (responseProvider, chainOnlyEnabled) {
     return responseProvider === FALLBACK_PROVIDER || Boolean(chainOnlyEnabled)
 }
 
-/**
- * The ids the replay compares. The response-window case's ids are an optional
- * extra; without them the replay lands a window of its own, so a venue that
- * cannot serve the main provider still gets a verdict.
- */
+// Pick the ids to compare, preferring the response-window case's and else landing an own window.
 async function resolveChainOnlyIds (ctx, landOwnWindow) {
     const carried = ctx && ctx.responseWindow && ctx.responseWindow.ids
     if (Array.isArray(carried) && carried.length > 0) return { source: 'response-window', ids: carried }

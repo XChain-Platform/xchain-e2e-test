@@ -914,7 +914,9 @@ function resolveWindowKeyingFrom(pub, dbProto) {
  */
 function buildHubEnv(spec) {
     const s = spec || {};
-    for (const key of ['dbName', 'apiPort', 'p2pPort', 'proxyPort', 'privkeyHex', 'network', 'db']) {
+    const required = ['dbName', 'apiPort', 'p2pPort', 'proxyPort', 'network', 'db'];
+    if (s.keyless !== true) required.push('privkeyHex');
+    for (const key of required) {
         if (s[key] === undefined || s[key] === null || s[key] === '') {
             throw new Error('attestMirrorVenue.buildHubEnv: missing required field ' + key);
         }
@@ -943,7 +945,6 @@ function buildHubEnv(spec) {
         // terminates at this hub.
         P2P_VALIDATOR_ADDR:  '127.0.0.1:' + s.proxyPort,
         SEED_NODES:          (s.seedNodes || []).join(','),
-        SIGNING_PRIVKEY_SECRET: String(s.privkeyHex),
         REQUIRE_SIGNATURES:  'true',
         P2P_HEARTBEAT_INTERVAL: '15000',
         P2P_RECONNECT_BASE: '2000',
@@ -1010,6 +1011,9 @@ function buildHubEnv(spec) {
         // Schema bootstrap DDL on a busy rail can outlast the hub's 30 s default.
         DB_QUERY_TIMEOUT: String(DEFAULT_HUB_DB_QUERY_TIMEOUT_MS)
     };
+    // A keyless hub is a non-validator: it signs nothing, so it derives its own capability
+    // snapshots from its Bitcoin view instead of waiting for a consensus writer.
+    if (s.keyless !== true) env.SIGNING_PRIVKEY_SECRET = String(s.privkeyHex);
     if (s.btcIndexerApiKey) env.BTC_INDEXER_API_KEY = String(s.btcIndexerApiKey);
     if (s.feedApiKey) env.HUB_FEED_API_KEY = String(s.feedApiKey);
     // EXPLICIT ONLY, and never defaulted from an interactive CLAUDE_CONFIG_DIR: the llm
@@ -2219,6 +2223,9 @@ class AttestMirrorVenue {
      *                              venue under different rules. See indexerEnvOverlay.
      * @param opts.chainOnlyIndexers indexer numbers that read their followed hub database
      *                              directly with mirror sync disabled. Default: none.
+     * @param opts.keylessHubs     hub numbers booted with no signing key. Default: none.
+     * @param opts.beforeIndexers   async (venue) hook run once the hubs are up and before any
+     *                              indexer is spawned.
      * @param opts.forwardS         ATTEST_RESPONSE_FORWARD_S_OVERRIDE (default 5)
      * @param opts.batchWindowS     ATTEST_BATCH_WINDOW_S_OVERRIDE (default 30)
      * @param opts.graces           { attestResponse, price, oracle } seconds, default 0 each
@@ -2232,6 +2239,10 @@ class AttestMirrorVenue {
         this.hubCount     = opts.hubCount     || DEFAULT_HUB_COUNT;
         this.indexerCount = opts.indexerCount || DEFAULT_INDEXER_COUNT;
         this.chainOnlyIndexers = resolveChainOnlyIndexers(opts.chainOnlyIndexers, this.indexerCount);
+        // Hub numbers booted with no signing key, and an async hook run after the hubs are up
+        // and before any indexer is spawned.
+        this.keylessHubs = new Set(opts.keylessHubs || []);
+        this.beforeIndexers = typeof opts.beforeIndexers === 'function' ? opts.beforeIndexers : null;
         this.coin         = opts.coin    || 'bitcoin';
         // ATTACH MODE: `attachHubs` is another venue's `hubs` array. This venue then
         // spawns NO hubs and touches none at stop; it only spawns indexers (for ITS
@@ -2475,6 +2486,7 @@ class AttestMirrorVenue {
         } else {
             await this['_startHubs'](ports, stamp);
         }
+        if (this.beforeIndexers) await this.beforeIndexers(this);
         await this['_startIndexers'](ports, followed, stamp);
         return true;
     }
@@ -2527,6 +2539,7 @@ class AttestMirrorVenue {
             proxyPort: hub.proxyPort,
             seedNodes: seeds,
             privkeyHex: this['_identities'][i].privkeyHex,
+            keyless:   this.keylessHubs.has(i),
             network:   this.network,
             hubCount:  this.hubCount,
             oracleEpochStart: this.oracleEpochStart,

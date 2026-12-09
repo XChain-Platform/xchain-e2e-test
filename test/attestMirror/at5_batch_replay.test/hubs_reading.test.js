@@ -67,12 +67,8 @@ async function recordHubsReading (venue, marker, readMarkers, nudgeDoge) {
     }
 }
 
-// A previous-version hub has no local write for node-local keys: it proposes the
-// config through consensus, a non-leader refuses it, and a leader's round is
-// rejected by current hubs, which never accept node-local keys from a round. The
-// current hub writes those keys to its own database before it proposes anything,
-// so this does the same for a hub that refused as a non-leader. The per-hub
-// database check that follows still decides whether the config arrived.
+// Write node-local keys to a refusing non-leader's own database (current hubs reject
+// them from a round); the per-hub database check afterwards still judges arrival.
 const NOT_LEADER = /Not the leader for seq/
 
 function configRows (config) {

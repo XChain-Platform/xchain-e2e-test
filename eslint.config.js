@@ -83,7 +83,7 @@ const tests = {
             enforceInMethodNames: true,
             allowAfterThis: false,
             allowFunctionParams: false,
-            allow: ['_load', '_resolveFilename', '_sdk', '_setConfig'],
+            allow: ['_load', '_resolveFilename', '_nodeModulePaths', '_compile', '_ctx', '_call', '_resetForTests', '_transportSetTimer', '_sdk', '_setConfig'],
         }],
         'prefer-const': 'error',
         'no-var': 'error',

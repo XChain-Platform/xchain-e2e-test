@@ -3717,6 +3717,15 @@
     "c9b9a5b9ea085713": [
       "c9b9a5b9ea085713470b9e17970a3458a69e8ecc7ffee1e449d939eb4ea41108"
     ],
+    "cae9c890849e917a": [
+      "0ee02b1c172d129cc681ae5a7797c9161bb133dd7e36708be3edc92363641531",
+      "55ca79015946a30a4f3de17a8516a3498404388965cd6207a7d92a541d632b9a",
+      "982606f6670744a21fa08eff46a506b955b48aecf393df150c32c75c74566d9c",
+      "44d156f1dc77336d152ba2bd8753701a0bd781008c0e02175a11d073591b8835",
+      "3b790e21409b0a757ab8c09392fe0b8953f15b48744a144a5f75335d8921281a",
+      "e646725d7266cc4ffe61489441cac7911835a3e1ccf7b32c8553fa187cc81b35",
+      "4ebb47428b5a36037f3dc44825cd76edaf88e40714fbfb2dfeb70a177b03998a"
+    ],
     "cb5bdea242991ae1": [
       "f7647f5dfc1674983aff831067bc6d3d4e8f4d43858c3443a0651b4c43c1a17a",
       "854ea6559643e8509ea997dcd9c706e8f268fb2fc9d626788120a76d4713b679",
@@ -5142,8 +5151,8 @@
       "notRun": "drives a live rail"
     },
     "test:unit": {
-      "fileCount": 316,
-      "titleCount": 3491,
+      "fileCount": 317,
+      "titleCount": 3498,
       "files": {
         "test/unit/actions/attestation_cap_suites_drift.test.js": "fe19207fdccb77f4",
         "test/unit/actions/batch_issuance_fee_fixture_lazy_helpers.test.js": "1409486175df4564",
@@ -5159,6 +5168,7 @@
         "test/unit/attest/attest_mirror_venue_kill_signal_dead.test.js": "a9983fbef4589c58",
         "test/unit/attestMirror/at2_dissemination_drive.test.js": "edfebb532431ed10",
         "test/unit/attestMirror/at5_chain_only_source.test.js": "68b483d4379a3dbc",
+        "test/unit/attestMirror/at5_replay_snapshots.test.js": "cae9c890849e917a",
         "test/unit/attestMirror/at5_response_provider.test.js": "86cfd2da91124d41",
         "test/unit/attestMirror/batch_window_verdicts.test.js": "07d1801e1cdc7b76",
         "test/unit/attestMirror/hubs_reading.test.js": "3b8d58a60024522b",

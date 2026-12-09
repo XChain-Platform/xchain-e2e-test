@@ -13,18 +13,20 @@ const {
     waitForVenueIndexersAtTip, readAppliedResponse, readContractState,
 } = require('../helpers/mirrorDrillFixture')
 const {
-    untilOrClearDogeStall, venueTipProbe, waitForAppliedEverywhere, widenArithmetic,
+    untilOrClearDogeStall, venueTipProbe, waitForAppliedEverywhere, widenArithmetic, queryDb,
     APPLIED_FIELDS, diffRows, jsonSafe,
 } = require('../helpers/mirrorDrillWaits')
 const { DEADLINE_BLOCKS, BURIAL_BLOCKS } = require('./config.test.js')
 const { landResponseWindow } = require('./response_window.test.js')
 const { FALLBACK_PROVIDER, resolveChainOnlyIds } = require('../helpers/at5ChainOnlySource')
+const { snapshotWaitHook } = require('../helpers/at5ReplaySnapshots')
 
 function replayVenueOpts (ctx) {
     return {
         label: 'at5chain', coin: 'dogecoin', hubCount: 1, indexerCount: 1,
         useEnvDecoderCredential: false, replayChain: true, freshIndexers: true,
         chainOnlyIndexers: [0], repoRoot: ctx.venue.repoRoot,
+        keylessHubs: [0], beforeIndexers: snapshotWaitHook(ctx.venue, queryDb),
     }
 }
 
@@ -98,4 +100,4 @@ async function runChainOnlyReplayCase (ctx) {
     console.log('AT5: chain-only DOGE and BTC replays matched every carried callback with 0 mismatches')
 }
 
-module.exports = { runChainOnlyReplayCase }
+module.exports = { runChainOnlyReplayCase, replayVenueOpts }
