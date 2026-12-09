@@ -40,6 +40,16 @@
       "cb872c435092fc50b8df6303d73d07f01b9f77f73c8e33ecb7b847af6fb3996c",
       "b40909afefaec8346aaf5065ecf523b3cea1e0335dde153330d8b55ac0c6a0f3"
     ],
+    "0347343cd8a9625f": [
+      "4864605fcff3b58503eadfca02caf2450979c2490c9ce73cdee409a305035edc",
+      "0ee02b1c172d129cc681ae5a7797c9161bb133dd7e36708be3edc92363641531",
+      "55ca79015946a30a4f3de17a8516a3498404388965cd6207a7d92a541d632b9a",
+      "982606f6670744a21fa08eff46a506b955b48aecf393df150c32c75c74566d9c",
+      "44d156f1dc77336d152ba2bd8753701a0bd781008c0e02175a11d073591b8835",
+      "3b790e21409b0a757ab8c09392fe0b8953f15b48744a144a5f75335d8921281a",
+      "e646725d7266cc4ffe61489441cac7911835a3e1ccf7b32c8553fa187cc81b35",
+      "4ebb47428b5a36037f3dc44825cd76edaf88e40714fbfb2dfeb70a177b03998a"
+    ],
     "035d5dee9e99701a": [
       "37238b14922b29c90ca65b733ee94ecac85d707821cf3dcf01687a603367ce21",
       "73d0ee95af7674431cf00d31a8c774ddd792b475b67b85274ccd1d36a0ce897e",
@@ -1456,6 +1466,22 @@
       "bb3ba3ecd3669c13d64c34e404de801f160786d7c1e313a9e292924c098ca0b7",
       "a0de2d70e9d17eb18db8ba3154ab467751dbd4d184ed6ca738f11106e27b5eb4",
       "c68fc9fd4d21661e655c27b375b333daf2a4a0bef4e74304968aa75718bd152e"
+    ],
+    "53058dcb505a6e80": [
+      "27cdd31a5bfd40dc842b48c2c82f800a3de465fb46fa3c57a4353b5b44dd95fd",
+      "fb7d388ed8b2ebac5e409446288b1185e1a59640a7480dbaef434460dfb73347",
+      "e4cd52db958928bdfc0aac5b021b191585770a28cfb3008e7fde1ad8fd88fb9e",
+      "57b739becc8337b9dd34b20ab8027fc12dfaf5fa53220a6b85ce38be7474e1eb",
+      "5026c2518fba023f8a8f979c1debd6bd80bf6d0e3e2c6ee714a8e9baa622fa83",
+      "c8e813ef87a231aae51edb6ce216164d5bcf76d5e72a5fd9d28afdccb32f94ef",
+      "d43aae9a08d7129c50bcb10cd069054327bd615c4a9977ec78047cecdfa6a033",
+      "d702b2c5beac06c2bdfb008a67fef08f8d646ddae7e510113bfb304845f3416b",
+      "d5592a1b7c9e674ef8c023ae9d291a80a704b1aeca9eabdc9c94a5d6c2a6d1ca",
+      "06962947c02cca6b3448ef47cf2e063c3604b6422d3c49890cb03f1091229d36",
+      "53930a9eef17396ce30e1d604b5266fc89a1e106de5db67689bf59027bbf602a",
+      "b4f3d621e61266099afb9cc1ce687ef18161e97c2c61fae1f04e25008983cbbf",
+      "813f11df7ef507e8be14b2d58ee381ae178c38e98189bbb4db632ade8a8d6cad",
+      "6607183076b5b9ad44fcd9018c000c802fded2804482deb4d38f764eac37e121"
     ],
     "5525d69c94ddce61": [
       "13711fc773f09bdaa34b6cb7595b7ff05eadd4baddea9424a04bb8de20883534",
@@ -3719,15 +3745,6 @@
     "c9b9a5b9ea085713": [
       "c9b9a5b9ea085713470b9e17970a3458a69e8ecc7ffee1e449d939eb4ea41108"
     ],
-    "cae9c890849e917a": [
-      "0ee02b1c172d129cc681ae5a7797c9161bb133dd7e36708be3edc92363641531",
-      "55ca79015946a30a4f3de17a8516a3498404388965cd6207a7d92a541d632b9a",
-      "982606f6670744a21fa08eff46a506b955b48aecf393df150c32c75c74566d9c",
-      "44d156f1dc77336d152ba2bd8753701a0bd781008c0e02175a11d073591b8835",
-      "3b790e21409b0a757ab8c09392fe0b8953f15b48744a144a5f75335d8921281a",
-      "e646725d7266cc4ffe61489441cac7911835a3e1ccf7b32c8553fa187cc81b35",
-      "4ebb47428b5a36037f3dc44825cd76edaf88e40714fbfb2dfeb70a177b03998a"
-    ],
     "cb5bdea242991ae1": [
       "f7647f5dfc1674983aff831067bc6d3d4e8f4d43858c3443a0651b4c43c1a17a",
       "854ea6559643e8509ea997dcd9c706e8f268fb2fc9d626788120a76d4713b679",
@@ -4468,6 +4485,10 @@
       "4c7677da80e97575b5db6756659b917663b801fefea328c2a7ed8fb2bf7a0153",
       "c9bae9d34c5336a5ed4efce13962e08c9958c3bc1027d1829f54c82a690af720"
     ],
+    "eb8914e966848813": [
+      "378d19bc4a920f89faff4429bfe9732b2336dc1961186dfa7599ee6cc2da2a43",
+      "a11da49e9bfa6208cf4e509457881e8bd19bf084453ff9bdd31f64e8e504f5fc"
+    ],
     "edfebb532431ed10": [
       "0e483d25063356aacaf7530fe4f42931f9ab02b545e48010cf196c2d7a471d76",
       "c67e49d89597138e1065323969c16677ca92bf8a8d8770aebe44002144c4bfda",
@@ -5153,8 +5174,8 @@
       "notRun": "drives a live rail"
     },
     "test:unit": {
-      "fileCount": 317,
-      "titleCount": 3500,
+      "fileCount": 319,
+      "titleCount": 3517,
       "files": {
         "test/unit/actions/attestation_cap_suites_drift.test.js": "fe19207fdccb77f4",
         "test/unit/actions/batch_issuance_fee_fixture_lazy_helpers.test.js": "1409486175df4564",
@@ -5170,7 +5191,7 @@
         "test/unit/attest/attest_mirror_venue_kill_signal_dead.test.js": "a9983fbef4589c58",
         "test/unit/attestMirror/at2_dissemination_drive.test.js": "edfebb532431ed10",
         "test/unit/attestMirror/at5_chain_only_source.test.js": "68b483d4379a3dbc",
-        "test/unit/attestMirror/at5_replay_snapshots.test.js": "cae9c890849e917a",
+        "test/unit/attestMirror/at5_replay_snapshots.test.js": "0347343cd8a9625f",
         "test/unit/attestMirror/at5_response_provider.test.js": "86cfd2da91124d41",
         "test/unit/attestMirror/batch_window_verdicts.test.js": "07d1801e1cdc7b76",
         "test/unit/attestMirror/hubs_reading.test.js": "3b8d58a60024522b",
@@ -5271,9 +5292,11 @@
         "test/unit/helpers/mirrorDrillFixture.test.js": "1bc1583df3d438fc",
         "test/unit/helpers/mirrorDrillWaits.test.js": "9c5b8e929f18a106",
         "test/unit/helpers/multiValidatorHubDefaults.test.js": "473820d8285cb3c1",
+        "test/unit/helpers/multiValidatorHubPerHubConfig.test.js": "eb8914e966848813",
         "test/unit/helpers/multiValidatorHubPorts.test.js": "90ba2ac26915e2d5",
         "test/unit/helpers/multiValidatorHubSubsystems.test.js": "6a06859f856d40e0",
         "test/unit/helpers/nativeFeeHelper.test.js": "a64b3f4b2277e2a8",
+        "test/unit/helpers/nodeProofDrill.test.js": "53058dcb505a6e80",
         "test/unit/helpers/nodeProofIdentities.test.js": "1a973a6501a5ac08",
         "test/unit/helpers/oracleBatchReplay.test.js": "14223e7418b8968c",
         "test/unit/helpers/oracleBatchVenue.test.js": "469dadd033e164eb",
