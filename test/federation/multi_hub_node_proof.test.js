@@ -142,6 +142,7 @@ async function startNodeProofHubs() {
         coinRpcUrls: [COIN_RPC, COIN_RPC, null],
     })
     await mvh.start()
+    await mvh.synchronizeNodeProofPollers()
 }
 
 async function stakeNodeProofClaimants() {

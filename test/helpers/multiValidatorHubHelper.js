@@ -445,6 +445,18 @@ class MultiValidatorHub {
     // startReorgHandler wasn't set).
     getReorgHandlers(){ return this.hubs.map(h => h.reorgHandler || null); }
 
+    // Hub startup is deliberately sequential, so NODEPROOF poll timers otherwise
+    // retain the seconds-wide phase offsets from database bootstrap. Stop every
+    // poller before restarting any of them so the in-process drill observes each
+    // challenge epoch as one mesh instead of dropping an early peer answer.
+    async synchronizeNodeProofPollers(){
+        const pollers = this.hubs
+            .map(hub => hub.getFullNodeChallenge && hub.getFullNodeChallenge())
+            .filter(Boolean);
+        await Promise.all(pollers.map(poller => poller.stop()));
+        await Promise.all(pollers.map(poller => poller.start()));
+    }
+
     // Wire a broadcast hook into each hub's AttestationPublisher. Only the
     // round leader actually invokes it (others no-op per request), so a
     // single shared hook is safe. `fn(wirePayload, event)` should return

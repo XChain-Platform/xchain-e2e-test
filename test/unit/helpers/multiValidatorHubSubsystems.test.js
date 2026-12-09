@@ -153,6 +153,24 @@ describe('MultiValidatorHub consensus-subsystem bring-up', function () {
         }
     });
 
+    it('restarts every NODEPROOF poller from one synchronized barrier', async function () {
+        const events = [];
+        const mvh = new MultiValidatorHub({ dbUser: 'u', dbPass: 'p' });
+        mvh.hubs = [0, 1, 2].map((index) => ({
+            getFullNodeChallenge() {
+                return {
+                    async stop() { events.push('stop:' + index); },
+                    async start() { events.push('start:' + index); },
+                };
+            },
+        }));
+
+        await mvh.synchronizeNodeProofPollers();
+
+        assert.deepStrictEqual(events.slice(0, 3), ['stop:0', 'stop:1', 'stop:2']);
+        assert.deepStrictEqual(events.slice(3), ['start:0', 'start:1', 'start:2']);
+    });
+
     it('leaves consensus subsystems unstarted by default (only attestation runs)', async function () {
         const calls = [];
         const mvh = new MultiValidatorHub({
