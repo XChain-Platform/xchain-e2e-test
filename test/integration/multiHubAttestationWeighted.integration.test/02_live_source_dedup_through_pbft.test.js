@@ -43,6 +43,7 @@ const LIVE_FINALIZE_MS = 60000;
 const LIVE_QUIET_MS    = 15000;
 const LIVE_POLL_MS     = 250;
 const LIVE_BLOCK       = 100;
+const LIVE_TIP         = LIVE_BLOCK + 3;   // snapshot block plus the round's confirmations
 const FIXED_BODY       = '{"score":42,"meta":"a2-live"}';
 
 // Poll a condition to a deadline. Every wait below goes through this rather than
@@ -71,6 +72,12 @@ function openPeerCount(hub) {
 // count CONTROL below runs with weighting OFF, which sends startRound down
 // getSnapshot() instead; a hub left with a live getSnapshot there would resolve an
 // empty snapshot and skip the round, which would read as a passing control.
+//
+// The BTC decoder tip is pinned too. On regtest the chain-era response gate is
+// live from block 0, so a hub stamps an admission map before it opens the round,
+// and with no indexer here every hub would refuse the round instead. Pinning the
+// tip source rather than the map keeps the hub's own stamping, so every hub
+// derives the same map the way production does.
 function seedLiveSnapshot(mvh, validators, network) {
     const base  = {
         validators,
@@ -88,18 +95,21 @@ function seedLiveSnapshot(mvh, validators, network) {
             weight:       cs.getWeightSnapshot,
             count:        cs.getSnapshot,
             block:        hub.resolveBtcLatestBlock,
+            admissionTip: hub.resolveAdmissionTip,
             network:      hub.network
         };
         cs.getActiveWeightSnapshot = async () => fresh('*');
         cs.getWeightSnapshot       = async (capability) => fresh(capability);
         cs.getSnapshot             = async (capability) => fresh(capability);
         hub.resolveBtcLatestBlock = async () => LIVE_BLOCK;
+        hub.resolveAdmissionTip    = async () => LIVE_TIP;
         hub.network                = network;
         restores.push(() => {
             cs.getActiveWeightSnapshot = orig.activeWeight;
             cs.getWeightSnapshot       = orig.weight;
             cs.getSnapshot             = orig.count;
             hub.resolveBtcLatestBlock = orig.block;
+            hub.resolveAdmissionTip    = orig.admissionTip;
             hub.network                = orig.network;
         });
     }
@@ -135,7 +145,7 @@ async function driveAttestationRound(mvh, requestId, url, redundancy, expect) {
 
     // latestBlock = snapshot block + confirmations keeps the leader on slot 0
     // (no escalation step), so the round leader is the responsible set's head.
-    await Promise.all(mvh.hubs.map((hub) => hub.attestationRound.startRound(request, LIVE_BLOCK + 3).catch(() => {})));
+    await Promise.all(mvh.hubs.map((hub) => hub.attestationRound.startRound(request, LIVE_TIP).catch(() => {})));
     if (expect > 0) await waitUntil(() => events.length >= expect, LIVE_FINALIZE_MS);
     else            await waitUntil(() => events.length > 0,       LIVE_QUIET_MS);
     mvh.hubs.forEach((hub, i) => hub.attestationConsensus.removeListener('request:finalized', listeners[i]));
