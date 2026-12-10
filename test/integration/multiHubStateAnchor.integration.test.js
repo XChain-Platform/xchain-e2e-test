@@ -191,15 +191,15 @@ async function assertAnchorFlush(mvh, published) {
     assert.ok(sigCount >= 3, 'wrapper section carries >= 2f+1 = 3 archive sigs, got ' + sigCount);
     const tail = 18 + 2 * sigCount;
     assert.strictEqual(f[tail], '1', 'the bundle carries the archive section');
-    const [wrapperIndex, batchSeq, matchCount, crc, totalChunks, b64] = f.slice(tail + 1, tail + 7);
+    const [wrapperIndex, batchSeq, matchCount, crc, totalChunks, bodySha256, b64] = f.slice(tail + 1, tail + 8);
     assert.strictEqual(wrapperIndex, '0');
     assert.strictEqual(totalChunks, '1');
 
     // Wrapper signatures cover the section canonical extended with the archive
-    // fields (batchSeq|count|crc|totalChunks), wrapped once in the uniform header
+    // fields (batchSeq|count|crc|totalChunks|bodySha256), wrapped once in the uniform header
     // whose round id appends batchSeq.
     const raw = ['XCHECKPOINT', f[5], f[2], f[6], f[7], f[8], f[9], f[10], f[11], f[12]].join('|')
-              + ROOT_SUFFIX + '|' + [batchSeq, matchCount, crc, totalChunks].join('|');
+              + ROOT_SUFFIX + '|' + [batchSeq, matchCount, crc, totalChunks, bodySha256].join('|');
     const canonical = eq.isEquivHeaderActive(f[12], 'regtest')
         ? eq.buildEquivCanonical(eq.ENGINE_TAGS.CHECKPOINT,
             f[5] + '|' + f[2] + '|' + f[6] + '|' + f[11] + '|' + batchSeq, 0, raw)

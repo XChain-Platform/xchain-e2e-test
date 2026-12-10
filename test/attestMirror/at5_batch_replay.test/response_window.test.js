@@ -32,9 +32,9 @@ const {
 } = require('./config.test.js')
 
 
-/** Two EXECUTEs of `ask`; returns the two request ids. */
-async function requestResponses (ctx) {
-    const { contract, responseProvider, testServer } = ctx
+/** Two EXECUTEs of `ask` through `responseProvider`; returns the two request ids. */
+async function requestResponses (ctx, responseProvider) {
+    const { contract, testServer } = ctx
     // Two responses in one window, so the head declares more than one row and
     // the batch carries a real set rather than a single value.
     //
@@ -193,8 +193,7 @@ async function awaitSingleHead (ctx, marker) {
 }
 
 /** The head's declared rows and chunks against the marker and the continuations that landed. */
-function assertHeadCoverage (ctx, landed, marker) {
-    const { responseProvider } = ctx
+function assertHeadCoverage (responseProvider, landed, marker) {
     const head = landed.valid[0]
     assert.strictEqual(Number(head.batch_row_count), Number(marker.row_count),
         'the head declares ' + head.batch_row_count + ' rows and the publisher recorded ' +
@@ -244,15 +243,22 @@ async function awaitLinked (ctx, ids) {
     console.log('AT5: batch_action_index set on every carried row')
 }
 
-/** The whole case, in the order the clause reads. */
-async function runResponseWindowCase (ctx) {
-    const ids = await requestResponses(ctx)
+/** One window of responses from `responseProvider`, landed and linked; returns its ids and marker. */
+async function landResponseWindow (ctx, responseProvider) {
+    const ids = await requestResponses(ctx, responseProvider)
     await awaitMirrored(ctx, ids)
     const marker = await awaitPublished(ctx)
     const landed = await awaitLanded(ctx, marker)
     await awaitSingleHead(ctx, marker)
-    assertHeadCoverage(ctx, landed, marker)
+    assertHeadCoverage(responseProvider, landed, marker)
     await awaitLinked(ctx, ids)
+    return { ids: ids, marker: marker }
 }
 
-module.exports = { runResponseWindowCase }
+/** The whole case, in the order the clause reads. */
+async function runResponseWindowCase (ctx) {
+    ctx.responseWindow = await landResponseWindow(ctx, ctx.responseProvider)
+    return ctx.responseWindow
+}
+
+module.exports = { runResponseWindowCase, landResponseWindow }

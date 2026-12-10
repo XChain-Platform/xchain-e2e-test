@@ -16,6 +16,7 @@ const os = require('os')
 const path = require('path')
 const { spawnSync } = require('child_process')
 const nodeTest = require('node:test')
+const yaml = require('js-yaml')
 
 const describe = global.describe || nodeTest.describe
 const it = global.it || nodeTest.it
@@ -23,6 +24,20 @@ const it = global.it || nodeTest.it
 const ROOT = path.resolve(__dirname, '..', '..', '..')
 const DRIVER = path.join(ROOT, 'bin', 'attest-mirror-stack-driver.sh')
 const BF6 = 'test/attestMirror/barrier_family/bf6_producer_follower_parity.test.js'
+const VIEW_CHANGE = 'test/attestMirror/view_change/mixed_fleet_view_change.test.js'
+const NODEPROOF = 'test/federation/multi_hub_node_proof.test.js'
+const NODEPROOF_OVERRIDE = path.join(ROOT, 'test', 'federation', 'compose.nodeproof.yml')
+const { GENESIS_VERIFIERS } = require('../../helpers/nodeProofIdentities')
+const { DOGE_FEDERATION_HUB_SEED } = require('../../helpers/regtestHubIdentity')
+const DOGE_FEDERATION_LEGS = [
+    'test/federation/anchor_acceptance.test.js',
+    'test/federation/anchor_degraded_archive.test.js',
+    'test/federation/anchor_election.test.js',
+    'test/federation/anchor_fold_acceptance.test.js',
+    'test/federation/anchor_fold_falsification.test.js',
+    'test/federation/flag_days/anchor_bundle_order.test.js',
+    'test/federation/flag_days/archive_match_count.test.js',
+]
 const ALLOWED_PORT_ALIASES = new Set([
     ['NODE_HOST_PORT', 'BTC_NODE_HOST_PORT'],
     ['TRACKER_HOST_PORT', 'BTC_TRACKER_HOST_PORT'],
@@ -74,7 +89,8 @@ function fixture () {
     writeExecutable(runLeg, '#!/bin/sh\nprintf "%s\\n" "$*" > "$FAKE_DRIVER_LOG"\n')
     writeExecutable(path.join(root, 'setup-stack.sh'), [
         '#!/bin/sh',
-        'printf "setup %s\\n" "$*" >> "$FAKE_DRIVER_LOG"',
+        'printf "setup %s compose=%s\\n" "$*" "${COMPOSE_FILE:-}" >> "$FAKE_DRIVER_LOG"',
+        'mkdir -p "$ATTEST_MIRROR_STACK_ROOT/$FAKE_EXPECTED_PROJECT"',
         '',
     ].join('\n'))
     writeExecutable(path.join(bin, 'sleep'), [
@@ -102,6 +118,8 @@ function fixture () {
         '        ;;',
         '    volume:rm|rm:-f)',
         '        ;;',
+        '    compose:*)',
+        '        ;;',
         '    *)',
         '        exit 65',
         '        ;;',
@@ -127,7 +145,7 @@ function runUp (f, options = {}) {
     const prefix = options.prefix || 'xca7'
     const project = prefix + (Number(slot) + 1)
     return spawnSync(DRIVER, ['up', '--stack', 'am-proof-1', '--slot', slot,
-        '--leg', 'test/attestMirror/zc5_flag_day.test.js'], {
+        '--leg', options.leg || 'test/attestMirror/zc5_flag_day.test.js'], {
         cwd: ROOT,
         env: Object.assign({}, process.env, {
             ATTEST_MIRROR_STACK_ROOT: f.root,
@@ -144,6 +162,24 @@ function runUp (f, options = {}) {
 
 function logLines (f) {
     return fs.readFileSync(f.log, 'utf8').trim().split('\n')
+}
+
+function registerMixedLegTests () {
+    it('gives the mixed view-change leg the same prepared root as BF6, at create, run and remove', function () {
+        const f = fixture()
+        try {
+            const run = runPhase(f, VIEW_CHANGE)
+            assert.strictEqual(run.status, 0, run.stderr)
+            const args = fs.readFileSync(f.log, 'utf8')
+            assert.match(args, /BF6_MIXED_HUB_ROOT=/)
+            assert.match(args, /xca71\/bf6-mixed\/am-proof-1/)
+            const text = fs.readFileSync(DRIVER, 'utf8')
+            assert.strictEqual(text.split('if is_mixed_leg; then').length - 1, 3, 'create, run and remove all gate on is_mixed_leg')
+            assert.ok(text.includes('view_change_leg=' + VIEW_CHANGE))
+        } finally {
+            fs.rmSync(f.root, { recursive: true, force: true })
+        }
+    })
 }
 
 function registerPhaseTests () {
@@ -173,7 +209,7 @@ function registerVolumeSweepTests () {
             assert.strictEqual(result.status, 0, result.stderr)
             const lines = logLines(f)
             const volumeRemove = lines.indexOf('docker volume rm xca71-db-data')
-            const setup = lines.indexOf('setup 1 62100')
+            const setup = lines.indexOf('setup 1 62100 compose=')
             assert.ok(volumeRemove >= 0, lines.join('\n'))
             assert.ok(setup > volumeRemove, lines.join('\n'))
             assert.strictEqual(lines.filter(line => line === 'sleep 2').length, 1)
@@ -219,6 +255,30 @@ function registerLookupScopeTests () {
 }
 
 function registerSeedAndPathTests () {
+    it('adds the genesis verifier override only to the NODEPROOF stack', function () {
+        const nodeproof = fixture()
+        const ordinary = fixture()
+        try {
+            const nodeproofResult = runUp(nodeproof, { leg: NODEPROOF })
+            assert.strictEqual(nodeproofResult.status, 0, nodeproofResult.stderr)
+            assert.ok(logLines(nodeproof).includes('setup 1 62100 compose=' +
+                path.join(nodeproof.root, 'compose.yml') + ':' + NODEPROOF_OVERRIDE))
+
+            const ordinaryResult = runUp(ordinary)
+            assert.strictEqual(ordinaryResult.status, 0, ordinaryResult.stderr)
+            assert.ok(logLines(ordinary).includes('setup 1 62100 compose='))
+        } finally {
+            fs.rmSync(nodeproof.root, { recursive: true, force: true })
+            fs.rmSync(ordinary.root, { recursive: true, force: true })
+        }
+    })
+
+    it('keeps the NODEPROOF Compose override aligned with the fixed verifier set', function () {
+        const override = fs.readFileSync(NODEPROOF_OVERRIDE, 'utf8')
+        assert.match(override, new RegExp('FULLNODE_GENESIS_VERIFIERS: ' + GENESIS_VERIFIERS.join(',')))
+        assert.doesNotMatch(override, /ltc-indexer|doge-indexer/)
+    })
+
     it('seed phase hands run-leg.sh a reseed spec that exists on disk', function () {
         const f = fixture()
         try {
@@ -243,6 +303,43 @@ function registerSeedAndPathTests () {
         assert.ok(named.length > 0, 'the driver names no test/ path, so this check reads nothing')
         const missing = named.filter((rel) => !fs.existsSync(path.join(ROOT, rel)))
         assert.deepStrictEqual(missing, [], 'driver names a test path that does not exist')
+    })
+}
+
+function registerDogeFederationStackTests () {
+    it('recreates the hub only for the seven DOGE federation stacks', function () {
+        for (const leg of DOGE_FEDERATION_LEGS) {
+            const f = fixture()
+            try {
+                const result = runUp(f, { leg })
+                assert.strictEqual(result.status, 0, result.stderr)
+                const compose = logLines(f).filter(line => line.startsWith('docker compose '))
+                assert.strictEqual(compose.length, 1, leg)
+                assert.match(compose[0], /up -d --wait hub$/)
+                const override = fs.readFileSync(path.join(f.root, 'xca71', 'compose.bridge-hub.yml'), 'utf8')
+                assert.match(override, /HUB_NETWORK: "regtest"/)
+                assert.match(override, /ORACLE_EPOCH_START: "1704067200000"/)
+                assert.match(override, /P2P_VALIDATOR_ADDR: "ws:\/\/hub:10001"/)
+                assert.match(override, new RegExp('SIGNING_PRIVKEY_HEX: "' + DOGE_FEDERATION_HUB_SEED + '"'))
+                assert.match(override, /DOGE_INDEXER_URL: "http:\/\/doge-indexer:3004"/)
+                const env = yaml.load(override).services.hub.environment
+                assert.strictEqual(typeof env.SIGNING_PRIVKEY_HEX, 'string', leg)
+                assert.strictEqual(env.SIGNING_PRIVKEY_HEX.length, 64, leg)
+            } finally {
+                fs.rmSync(f.root, { recursive: true, force: true })
+            }
+        }
+
+        const ordinary = fixture()
+        try {
+            const result = runUp(ordinary)
+            assert.strictEqual(result.status, 0, result.stderr)
+            assert.strictEqual(logLines(ordinary).filter(line => line.startsWith('docker compose ')).length, 0)
+            assert.strictEqual(fs.existsSync(path.join(
+                ordinary.root, 'xca71', 'compose.bridge-hub.yml')), false)
+        } finally {
+            fs.rmSync(ordinary.root, { recursive: true, force: true })
+        }
     })
 }
 
@@ -282,8 +379,10 @@ function registerHubFailoverPortTests () {
 
 describe('attest-mirror concrete stack driver', function () {
     registerPhaseTests()
+    registerMixedLegTests()
     registerVolumeSweepTests()
     registerLookupScopeTests()
     registerSeedAndPathTests()
+    registerDogeFederationStackTests()
     registerHubFailoverPortTests()
 })

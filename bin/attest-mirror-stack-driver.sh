@@ -46,6 +46,54 @@ repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 build_hub=${repo_root}/../xchain-hub
 mixed_root=${stack_dir}/bf6-mixed/${stack}
 bf6_leg=test/attestMirror/barrier_family/bf6_producer_follower_parity.test.js
+view_change_leg=test/attestMirror/view_change/mixed_fleet_view_change.test.js
+nodeproof_leg=test/federation/multi_hub_node_proof.test.js
+nodeproof_override=${repo_root}/test/federation/compose.nodeproof.yml
+
+# The legs that run a mixed fleet and need the prepared previous-release hub tree.
+is_mixed_leg() {
+    [ "$leg" = "$bf6_leg" ] || [ "$leg" = "$view_change_leg" ]
+}
+
+is_doge_federation_leg() {
+    case "$leg" in
+        test/federation/anchor_acceptance.test.js|\
+        test/federation/anchor_degraded_archive.test.js|\
+        test/federation/anchor_election.test.js|\
+        test/federation/anchor_fold_acceptance.test.js|\
+        test/federation/anchor_fold_falsification.test.js|\
+        test/federation/flag_days/anchor_bundle_order.test.js|\
+        test/federation/flag_days/archive_match_count.test.js) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+configure_doge_federation_hub() {
+    hub_override=${stack_dir}/compose.bridge-hub.yml
+    # Every value is a double-quoted string: the regtest key is all digits, and
+    # an unquoted one parses as a number that compose renders in exponent form.
+    printf '%s\n' \
+        'services:' \
+        '  hub:' \
+        '    environment:' \
+        '      HUB_NETWORK: "regtest"' \
+        '      ORACLE_EPOCH_START: "1704067200000"' \
+        '      P2P_VALIDATOR_ADDR: "ws://hub:10001"' \
+        '      SIGNING_PRIVKEY_HEX: "0404040404040404040404040404040404040404040404040404040404040404"' \
+        '      DOGE_INDEXER_URL: "http://doge-indexer:3004"' > "$hub_override"
+    docker compose --env-file "${stack_dir}/.env" -p "$project" \
+        -f "${stack_dir}/compose.yml" -f "$hub_override" up -d --wait hub
+}
+
+setup_default_stack() {
+    if [ "$leg" = "$nodeproof_leg" ]; then
+        COMPOSE_FILE="${ATTEST_MIRROR_STACK_ROOT}/compose.yml:${nodeproof_override}" \
+            "${ATTEST_MIRROR_STACK_ROOT}/setup-stack.sh" "$number" "$base"
+        return
+    fi
+    "${ATTEST_MIRROR_STACK_ROOT}/setup-stack.sh" "$number" "$base"
+    if is_doge_federation_leg; then configure_doge_federation_hub; fi
+}
 
 setup_hub_failover() {
     compose_source=${repo_root}/../xchain-node/.github/hub-failover/compose.yml
@@ -209,11 +257,11 @@ case "$phase" in
             exit 1
         fi
         case "${RAIL_STACK_KIND:-}" in
-            '') "${ATTEST_MIRROR_STACK_ROOT}/setup-stack.sh" "$number" "$base" ;;
+            '') setup_default_stack ;;
             hub-failover) setup_hub_failover ;;
             *) printf 'unknown RAIL_STACK_KIND: %s\n' "$RAIL_STACK_KIND" >&2; exit 2 ;;
         esac
-        if [ "$leg" = "$bf6_leg" ]; then
+        if is_mixed_leg; then
             "$node_bin" "${repo_root}/bin/prepare-bf6-mixed-hub.js" create \
                 --workspace "$stack_dir" --stack "$stack" --build-hub "$build_hub"
         fi
@@ -239,7 +287,7 @@ case "$phase" in
             EXPLORER_API_PORT="${ATTEST_MIRROR_EXPLORER_PORT:-46599}" E2E_STAKE_TEARDOWN=off
         ;;
     run)
-        if [ "$leg" = "$bf6_leg" ]; then
+        if is_mixed_leg; then
             "${ATTEST_MIRROR_STACK_ROOT}/run-leg.sh" "$stack" "$number" "$venue_base" "$leg" \
                 EXPLORER_API_PORT="${ATTEST_MIRROR_EXPLORER_PORT:-46599}" E2E_STAKE_TEARDOWN=off \
                 BF6_MIXED_HUB_ROOT="$mixed_root"
@@ -253,7 +301,7 @@ case "$phase" in
         if [ -f "${stack_dir}/compose.yml" ]; then
             docker compose -p "$project" -f "${stack_dir}/compose.yml" down -v || down_status=$?
         fi
-        if [ "$leg" = "$bf6_leg" ]; then
+        if is_mixed_leg; then
             "$node_bin" "${repo_root}/bin/prepare-bf6-mixed-hub.js" remove \
                 --workspace "$stack_dir" --stack "$stack" || down_status=$?
         fi

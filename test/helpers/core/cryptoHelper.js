@@ -17,6 +17,19 @@ const bip32 = BIP32Factory(ecc)
 const bitcoin = require('bitcoinjs-lib')
 const CryptoNetworks = require('../../../src/crypto_networks')
 
+const COIN_NETWORK_NAMES = {
+    BTC: 'bitcoin', LTC: 'litecoin', DOGE: 'dogecoin',
+    bitcoin: 'bitcoin', litecoin: 'litecoin', dogecoin: 'dogecoin',
+}
+
+function bitcoinJsNetwork(coin, network){
+    const coinName = COIN_NETWORK_NAMES[String(coin)]
+    const networkName = coinName && coinName + '-' + String(network)
+    const result = networkName && CryptoNetworks.getBitcoinJsNetwork(networkName)
+    if(!result) throw new Error('unsupported coin or network ' + coin + '-' + network)
+    return result
+}
+
 global.wallets = {}
 
 module.exports = {
@@ -37,7 +50,7 @@ module.exports = {
     },
     
     async getNewAddress(label, coin, network, mnemonic = null, addressType="legacy", addressIndex=0){
-        network = CryptoNetworks.getBitcoinJsNetwork(coin+"-"+network)
+        network = bitcoinJsNetwork(coin, network)
         
         const wallet = await this.getWallet(label)
         wallet.coin = coin

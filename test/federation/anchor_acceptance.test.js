@@ -55,7 +55,7 @@
  * tests; this run accepts the ON-CHAIN pipeline).
  *
  * SIGNER PATH IS PRODUCTION: broadcasts go through the hub's signer-loader
- * (HUB_SIGNER_MODULE) loading a staged copy of examples/doge-signer.example.js
+ * (HUB_SIGNER_MODULE) loading a staged copy of docs/examples/doge-signer.example.js
  * (the exact module operators install in ~/hub-signer), which drives the sdk
  * two-phase P2SH pipeline (encoder createTx → signPsbt → broadcast →
  * spendP2sh → signRevealPsbt → broadcast). A walletSign-only or custom test
@@ -114,6 +114,8 @@
  ********************************************************************/
 
 'use strict';
+
+require('../helpers/bridgeFederationSetup').request();
 
 const { installHooks } = require('./anchor_acceptance.test/support/hooks');
 const at1 = require('./anchor_acceptance.test/01_at1_bundle.test');

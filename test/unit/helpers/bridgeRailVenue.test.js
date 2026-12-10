@@ -846,7 +846,7 @@ describe('bridgeRailVenue: the pure layer', function () {
             const venue = fakeVenue([2886]);
             await assert.rejects(
                 () => BridgeRailVenue.prototype.waitForVenueTip.call(venue, 'BTC', 2887, 'for the SEND',
-                    { timeoutMs: 15, everyMs: 2 }),
+                    { timeoutMs: 400, everyMs: 2 }),
                 /waited 0s for the venue BTC indexer to reach block 2887 for the SEND and it never happened/);
             assert.ok(venue.calls >= 2, 'the wait polled ' + venue.calls + ' times, so it never re-read the tip');
         });

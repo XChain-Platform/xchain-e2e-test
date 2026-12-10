@@ -201,6 +201,81 @@ describe('barrierFamilyRows: BF1 judges each walker observation against its own 
     })
 })
 
+describe('barrierFamilyRows: BF1 judges the null-clock members from the walk', () => {
+    const STAMP = 1796732531
+    const LADDER = { price_sync_barrier: 90, oracle_sync_barrier: 180, match_sync_barrier: 270, anchor_attest_barrier: 630 }
+    const NULL = ['oracle_sync_barrier', 'match_sync_barrier']
+    const ms = (s) => s * 1000
+    const obs = (reason, atS, stallClass, clearsAt) => ({ at: ms(atS), stallReason: reason, stallClass, stallClearsAt: clearsAt === undefined ? null : clearsAt })
+    const healthy = () => [
+        obs('price_sync_barrier', STAMP + 80, 'wedged'),
+        obs('oracle_sync_barrier', STAMP + 150, 'barrier_defer'),
+        obs('oracle_sync_barrier', STAMP + 185, 'wedged'),
+        obs('match_sync_barrier', STAMP + 245, 'barrier_defer'),
+        obs('match_sync_barrier', STAMP + 280, 'wedged'),
+        obs('anchor_attest_barrier', STAMP + 600, 'future_block_wait', ms(STAMP + 630)),
+    ]
+
+    it('passes a walk that holds each member until its own rung, never as a future wait', () => {
+        assert.deepStrictEqual(rows.nullClockFaults(healthy(), LADDER, STAMP, NULL), [])
+    })
+
+    it('fails a null-clock member read as a future wait or carrying a clear instant', () => {
+        const walk = healthy()
+        walk[1] = obs('oracle_sync_barrier', STAMP + 150, 'future_block_wait')
+        walk[3] = obs('match_sync_barrier', STAMP + 245, 'barrier_defer', ms(STAMP + 270))
+        const got = rows.nullClockFaults(walk, LADDER, STAMP, NULL)
+        assert.ok(got.includes('oracle_sync_barrier reported future_block_wait, not barrier_defer or wedged'), JSON.stringify(got))
+        assert.ok(got.includes('match_sync_barrier published clear instant ' + ms(STAMP + 270) + ', not null'), JSON.stringify(got))
+    })
+
+    it('fails a member released before its grace: a later member seen before the earlier deadline', () => {
+        const walk = [
+            obs('oracle_sync_barrier', STAMP + 100, 'barrier_defer'),
+            obs('match_sync_barrier', STAMP + 120, 'barrier_defer'),
+            obs('anchor_attest_barrier', STAMP + 200, 'future_block_wait', ms(STAMP + 630)),
+        ]
+        const got = rows.nullClockFaults(walk, LADDER, STAMP, NULL)
+        assert.deepStrictEqual(got, [
+            'match_sync_barrier observed before oracle_sync_barrier could open at stamp + 180 = ' + ms(STAMP + 180),
+            'anchor_attest_barrier observed before match_sync_barrier could open at stamp + 270 = ' + ms(STAMP + 270),
+        ])
+    })
+
+    it('fails a null-clock member only ever seen past its deadline, so the hold is shown', () => {
+        const walk = healthy().filter((x) => !(x.stallReason === 'match_sync_barrier' && x.at < ms(STAMP + 270)))
+        assert.deepStrictEqual(rows.nullClockFaults(walk, LADDER, STAMP, NULL), ['match_sync_barrier was never observed holding before its deadline'])
+    })
+})
+
+describe('barrierFamilyRows: a single null-clock hold keeps its real barrier facts', () => {
+    const held = {
+        stallClass: 'barrier_defer', stallReason: 'match_sync_barrier',
+        stallClearsAt: null, atProcessableTip: false,
+    }
+
+    it('accepts a match barrier defer or wedge with no clear instant', () => {
+        assert.deepStrictEqual(rows.nullClockStallFaults(held, 'match_sync_barrier'), [])
+        assert.deepStrictEqual(rows.nullClockStallFaults(
+            Object.assign({}, held, { stallClass: 'wedged' }), 'match_sync_barrier'), [])
+    })
+
+    it('rejects the stale future-wait reading and each lost surface fact', () => {
+        const stale = Object.assign({}, held, {
+            stallClass: 'future_block_wait', stallClearsAt: 123, atProcessableTip: true,
+        })
+        assert.deepStrictEqual(rows.nullClockStallFaults(stale, 'match_sync_barrier'), [
+            'stallClass future_block_wait is not barrier_defer or wedged',
+            'stallClearsAt 123 is not null',
+            'atProcessableTip true is not false',
+        ])
+        assert.deepStrictEqual(rows.nullClockStallFaults(
+            Object.assign({}, held, { stallReason: 'call_sync_barrier' }), 'match_sync_barrier'), [
+            'stallReason call_sync_barrier is not match_sync_barrier',
+        ])
+    })
+})
+
 describe('barrierFamilyRows: the heights a drill block needs before it is mined', () => {
     const MARGINS = { cross_chain_matches: 4, attestation_responses: 1, anchor_reward_attestations: 144 }
     const marginOf = (t) => MARGINS[t]

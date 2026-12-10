@@ -504,6 +504,65 @@ function enumerationClassFaults (walk, ladderByReason, stampS, skip) {
     return faults
 }
 
+const HOLD_CLASSES = ['barrier_defer', 'wedged']
+
+function nullClockStallFaults (snapshot, reason) {
+    const s = snapshot || {}
+    const faults = []
+    if (!HOLD_CLASSES.includes(s.stallClass)) {
+        faults.push('stallClass ' + s.stallClass + ' is not barrier_defer or wedged')
+    }
+    if (s.stallReason !== reason) faults.push('stallReason ' + s.stallReason + ' is not ' + reason)
+    if (s.stallClearsAt !== null) faults.push('stallClearsAt ' + s.stallClearsAt + ' is not null')
+    if (s.atProcessableTip !== false) faults.push('atProcessableTip ' + s.atProcessableTip + ' is not false')
+    return faults
+}
+
+/**
+ * What BF1 may assert about the members that publish a NULL clear instant, because forward-
+ * stamped content or a certified empty mirror can open them at any time (xchain-indexer
+ * mirror_barriers.js and price_barriers.js). With the federation held quiet only the clock opens
+ * one, at `stamp + its own rung`, so the grace is judged from the walk instead of the deadline:
+ *
+ *   - every observation of one carries `stallClearsAt === null` and reads `barrier_defer` or
+ *     `wedged`, never `future_block_wait`;
+ *   - each one observed is seen at least once (`at`) before its own deadline, or the hold is
+ *     never shown;
+ *   - no LATER member in loop order is returned (`at`) before an earlier one's deadline, since
+ *     the node read its clock earlier still: that would be a member released before its grace.
+ *
+ * @param {Array<{at: number, stallReason: string, stallClass: string, stallClearsAt: *}>} walk
+ * @param {object} ladderByReason  reason -> grace seconds
+ * @param {number} stampS          the walker block's stamp, seconds
+ * @param {string[]} nullClock     the members that publish no clear instant
+ * @returns {string[]} one line per fault; empty when the walk satisfies every rule
+ */
+function nullClockFaults (walk, ladderByReason, stampS, nullClock) {
+    const members = (nullClock || []).filter((r) => Object.prototype.hasOwnProperty.call(ladderByReason || {}, r))
+    const deadline = (reason) => (Number(stampS) + Number(ladderByReason[reason])) * 1000
+    const faults = new Set()
+    const heldBefore = {}
+    for (const obs of walk || []) {
+        const reason = obs.stallReason
+        if (members.includes(reason)) {
+            if (!(reason in heldBefore)) heldBefore[reason] = false
+            if (obs.stallClearsAt !== null) faults.add(reason + ' published clear instant ' + obs.stallClearsAt + ', not null')
+            if (!HOLD_CLASSES.includes(obs.stallClass)) faults.add(reason + ' reported ' + obs.stallClass + ', not barrier_defer or wedged')
+            if (obs.at < deadline(reason)) heldBefore[reason] = true
+        }
+        const pos = FAMILY_REASONS_LOOP_ORDER.indexOf(reason)
+        for (const earlier of members) {
+            if (pos > FAMILY_REASONS_LOOP_ORDER.indexOf(earlier) && obs.at < deadline(earlier)) {
+                faults.add(reason + ' observed before ' + earlier + ' could open at stamp + ' + ladderByReason[earlier] + ' = ' + deadline(earlier))
+            }
+        }
+    }
+    for (const reason of Object.keys(heldBefore)) {
+        if (!heldBefore[reason]) faults.add(reason + ' was never observed holding before its deadline')
+    }
+    return Array.from(faults)
+}
+
 /**
  * The published admission heights a drill block B still lacks on one indexer: for each table,
  * the height `/status` shows for `coin` against the barrier's line `B - marginOf(table)`. A
@@ -728,6 +787,8 @@ module.exports = {
     ladderReasons,
     inLoopOrder,
     enumerationClassFaults,
+    nullClockStallFaults,
+    nullClockFaults,
     admissionHeightShortfalls,
     describeShortfall,
     distinctRuns,

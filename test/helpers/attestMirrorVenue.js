@@ -94,6 +94,11 @@ const { waitFor }              = require('./consensusWait');
 const { loadHubModule, ValidatorIdentity, pickFreePorts } = require('./multiValidatorHubHelper');
 const xchainPrice = require('./xchainPriceConstants');
 const { computeResponsibleSigners }  = require('./attestationHelper');
+const {
+    hubDbSyncEnv,
+    indexerHubDbPlan,
+    resolveChainOnlyIndexers
+} = require('./attest_mirror_venue/chain_only');
 // The credential layer, shared with the AT2 replay rig rather than copied: both
 // resolve the same stores in the same order, and two copies of that order drift.
 const {
@@ -909,7 +914,9 @@ function resolveWindowKeyingFrom(pub, dbProto) {
  */
 function buildHubEnv(spec) {
     const s = spec || {};
-    for (const key of ['dbName', 'apiPort', 'p2pPort', 'proxyPort', 'privkeyHex', 'network', 'db']) {
+    const required = ['dbName', 'apiPort', 'p2pPort', 'proxyPort', 'network', 'db'];
+    if (s.keyless !== true) required.push('privkeyHex');
+    for (const key of required) {
         if (s[key] === undefined || s[key] === null || s[key] === '') {
             throw new Error('attestMirrorVenue.buildHubEnv: missing required field ' + key);
         }
@@ -938,7 +945,6 @@ function buildHubEnv(spec) {
         // terminates at this hub.
         P2P_VALIDATOR_ADDR:  '127.0.0.1:' + s.proxyPort,
         SEED_NODES:          (s.seedNodes || []).join(','),
-        SIGNING_PRIVKEY_SECRET: String(s.privkeyHex),
         REQUIRE_SIGNATURES:  'true',
         P2P_HEARTBEAT_INTERVAL: '15000',
         P2P_RECONNECT_BASE: '2000',
@@ -1005,6 +1011,9 @@ function buildHubEnv(spec) {
         // Schema bootstrap DDL on a busy rail can outlast the hub's 30 s default.
         DB_QUERY_TIMEOUT: String(DEFAULT_HUB_DB_QUERY_TIMEOUT_MS)
     };
+    // A keyless hub is a non-validator: it signs nothing, so it derives its own capability
+    // snapshots from its Bitcoin view instead of waiting for a consensus writer.
+    if (s.keyless !== true) env.SIGNING_PRIVKEY_SECRET = String(s.privkeyHex);
     if (s.btcIndexerApiKey) env.BTC_INDEXER_API_KEY = String(s.btcIndexerApiKey);
     if (s.feedApiKey) env.HUB_FEED_API_KEY = String(s.feedApiKey);
     // EXPLICIT ONLY, and never defaulted from an interactive CLAUDE_CONFIG_DIR: the llm
@@ -1070,7 +1079,7 @@ function buildIndexerEnv(spec) {
         HUB_DB_NAME: String(s.mirrorDbName),
         HUB_DB_USER: String(s.db.user),
         HUB_DB_PASS: String(s.db.pass),
-        HUB_DB_SYNC_ENABLED: 'true',
+        HUB_DB_SYNC_ENABLED: hubDbSyncEnv(s.hubDbSyncEnabled),
         HUB_API_URL: String(s.hubApiUrl),
 
         // Carried for parity with the replay rig, which sets them. Measured
@@ -2081,7 +2090,8 @@ function attachedCoinVenueOpts(owner, opts) {
         hubDb:        owner.hubDb,
         indexerCount: o.indexerCount || 1,
         useEnvDecoderCredential: false,
-        repoRoot:     owner.repoRoot
+        repoRoot:     owner.repoRoot,
+        chainResponseActivation: owner.chainResponseActivation
     });
 }
 
@@ -2188,6 +2198,50 @@ function hubExtraEnvFor(venueWide, perIndex, i) {
     return overlay ? mergeIndexerExtraEnv(venueWide, overlay) : venueWide;
 }
 
+// The ATTEST chain-response gate every venue hub and indexer reads (xchain-indexer
+// src/protocol_changes/shared_rows.js REGTEST_ARMING). Regtest commits it at 0, so every
+// venue request would bind from an on-chain ATTEST v7; these drills prove the mirror path,
+// which mainnet leaves behind at 981500 and testnet at 166300.
+const CHAIN_RESPONSE_ENV = 'XC_ATTEST_CHAIN_RESPONSE_REGTEST_ACTIVATION';
+// A height no regtest chain reaches. Only digits move a row committed at 0: unset, off and
+// armed all leave it at 0, so the venue refuses anything but a height or null.
+const MIRROR_ERA_CHAIN_RESPONSE_HEIGHT = '9999999999';
+
+/**
+ * The venue's chain-response height, checked: the mirror-era default when unset, null to
+ * leave the committed 0 (a chain-era drill), else a non-negative integer height.
+ *
+ * @param {string|number|null|undefined} raw  `opts.chainResponseActivation`
+ * @returns {string|null}
+ */
+function resolveChainResponseActivation(raw) {
+    if (raw === undefined) return MIRROR_ERA_CHAIN_RESPONSE_HEIGHT;
+    if (raw === null) return null;
+    const s = String(raw).trim();
+    if (!/^\d+$/.test(s)) {
+        throw new Error('attestMirrorVenue: chainResponseActivation must be a block height or null, got ' +
+            JSON.stringify(raw) + '. ' + CHAIN_RESPONSE_ENV + ' is committed at 0 on regtest, so "off" or ' +
+            '"armed" would leave every request chain era rather than on the mirror path.');
+    }
+    return s;
+}
+
+/**
+ * The `extraEnv` a venue child is spawned with, the chain-response height layered UNDER it.
+ *
+ * One call site per child kind (hub and indexer) reads the same venue field, so the hubs
+ * that decide a request's era and the indexers that apply its response always agree, and a
+ * drill's own overlay still wins. Null height returns `extra` untouched.
+ *
+ * @param {string|null} height   `resolveChainResponseActivation`'s answer
+ * @param {object|null} extra    the child's extraEnv
+ * @returns {object|null}
+ */
+function withChainResponseEnv(height, extra) {
+    if (height === null || height === undefined) return extra;
+    return Object.assign({ [CHAIN_RESPONSE_ENV]: String(height) }, extra || {});
+}
+
 class AttestMirrorVenue {
 
     /**
@@ -2212,6 +2266,11 @@ class AttestMirrorVenue {
      * @param opts.indexerEnv       `{0: {KEY: 'value'}}`, a per-INDEX env overlay applied
      *                              last; the only seam that can run two indexers on one
      *                              venue under different rules. See indexerEnvOverlay.
+     * @param opts.chainOnlyIndexers indexer numbers that read their followed hub database
+     *                              directly with mirror sync disabled. Default: none.
+     * @param opts.keylessHubs     hub numbers booted with no signing key. Default: none.
+     * @param opts.beforeIndexers   async (venue) hook run once the hubs are up and before any
+     *                              indexer is spawned.
      * @param opts.forwardS         ATTEST_RESPONSE_FORWARD_S_OVERRIDE (default 5)
      * @param opts.batchWindowS     ATTEST_BATCH_WINDOW_S_OVERRIDE (default 30)
      * @param opts.graces           { attestResponse, price, oracle } seconds, default 0 each
@@ -2224,6 +2283,11 @@ class AttestMirrorVenue {
         this.label        = String(opts.label || 'attestmirror').replace(/[^A-Za-z0-9]/g, '');
         this.hubCount     = opts.hubCount     || DEFAULT_HUB_COUNT;
         this.indexerCount = opts.indexerCount || DEFAULT_INDEXER_COUNT;
+        this.chainOnlyIndexers = resolveChainOnlyIndexers(opts.chainOnlyIndexers, this.indexerCount);
+        // Hub numbers booted with no signing key, and an async hook run after the hubs are up
+        // and before any indexer is spawned.
+        this.keylessHubs = new Set(opts.keylessHubs || []);
+        this.beforeIndexers = typeof opts.beforeIndexers === 'function' ? opts.beforeIndexers : null;
         this.coin         = opts.coin    || 'bitcoin';
         // ATTACH MODE: `attachHubs` is another venue's `hubs` array. This venue then
         // spawns NO hubs and touches none at stop; it only spawns indexers (for ITS
@@ -2287,6 +2351,9 @@ class AttestMirrorVenue {
         // scratch here, never inherited). Null for every existing caller, so their
         // children's environments are byte-identical to what they were.
         this.indexerExtraEnv = opts.indexerExtraEnv || null;
+        // The ATTEST chain-response gate height every hub and indexer child gets, mirror era by
+        // default (see withChainResponseEnv); null leaves the committed regtest 0.
+        this.chainResponseActivation = resolveChainResponseActivation(opts.chainResponseActivation);
         // Lower-only knobs; a caller raising the round timeout must raise the
         // request-seen window with it, so the venue refuses that below.
         this.attestationPollMs = opts.attestationPollMs === undefined
@@ -2467,6 +2534,7 @@ class AttestMirrorVenue {
         } else {
             await this['_startHubs'](ports, stamp);
         }
+        if (this.beforeIndexers) await this.beforeIndexers(this);
         await this['_startIndexers'](ports, followed, stamp);
         return true;
     }
@@ -2519,6 +2587,7 @@ class AttestMirrorVenue {
             proxyPort: hub.proxyPort,
             seedNodes: seeds,
             privkeyHex: this['_identities'][i].privkeyHex,
+            keyless:   this.keylessHubs.has(i),
             network:   this.network,
             hubCount:  this.hubCount,
             oracleEpochStart: this.oracleEpochStart,
@@ -2540,7 +2609,8 @@ class AttestMirrorVenue {
             // missing. Applied LAST, so a drill can override anything above deliberately.
             // The per-index overlay (see `hubEnv`) layers over the venue-wide one only when
             // this hub has one, so an unset venue passes exactly the object it always did.
-            extraEnv: hubExtraEnvFor(this.hubExtraEnv, this.hubEnv, i),
+            extraEnv: withChainResponseEnv(this.chainResponseActivation,
+                hubExtraEnvFor(this.hubExtraEnv, this.hubEnv, i)),
             path: process.env.PATH,
             home: process.env.HOME
         });
@@ -2598,6 +2668,10 @@ class AttestMirrorVenue {
 
         for (let i = 0; i < this.indexerCount; i++) {
             const hub = this.hubs[followed[i]];
+            const mirrorDbName = dbName(DB_PREFIX + this.label +
+                (this.freshIndexers ? '_' + stamp : '') + '_Mirror' + i);
+            const hubDbPlan = indexerHubDbPlan(
+                hub.dbName, mirrorDbName, this.chainOnlyIndexers.has(i));
             const mirrorProxy = new HubDbMirrorProxy(proxyPorts[i], hub.apiPort,
                 this.label + '-mirror' + i);
             await mirrorProxy.start();
@@ -2640,7 +2714,9 @@ class AttestMirrorVenue {
                 // one costs only the blocks added since.
                 indexerDbName: dbName(DB_PREFIX + this.label + (this.freshIndexers ? '_' + stamp : '') +
                     (this.replayChain ? '_Rpl' : '') + '_Ixr' + i),
-                mirrorDbName:  dbName(DB_PREFIX + this.label + (this.freshIndexers ? '_' + stamp : '') + '_Mirror' + i),
+                mirrorDbName:  hubDbPlan.mirrorDbName,
+                hubDbSyncEnabled: hubDbPlan.hubDbSyncEnabled,
+                ownsMirrorDb: hubDbPlan.ownsMirrorDb,
                 proc: null,
                 connector: null
             });
@@ -3024,9 +3100,11 @@ class AttestMirrorVenue {
         // Reuse is kept where it pays: the `_Ixr` chain database is what saves
         // the genesis replay. The mirror holds only hub-authored state, which
         // MUST come from this run's hubs, so it is worth nothing across runs.
-        await this['_conn'].query('DROP DATABASE IF EXISTS `' + ident(ix.mirrorDbName, 'database name') + '`');
-        await this['_conn'].query('CREATE DATABASE `' + ident(ix.mirrorDbName, 'database name') + '`');
-        await this['_provisionMirrorSchema'](ix.mirrorDbName);
+        if (ix.ownsMirrorDb !== false) {
+            await this['_conn'].query('DROP DATABASE IF EXISTS `' + ident(ix.mirrorDbName, 'database name') + '`');
+            await this['_conn'].query('CREATE DATABASE `' + ident(ix.mirrorDbName, 'database name') + '`');
+            await this['_provisionMirrorSchema'](ix.mirrorDbName);
+        }
 
         const env = buildIndexerEnv({
             coin:    coinCode(this.coin),
@@ -3038,6 +3116,7 @@ class AttestMirrorVenue {
             // The followed hub's own key; an attached venue's records are the owner's,
             // so this follows the hubs it borrows too.
             hubFeedApiKey: (this.hubs.find((h) => h.index === ix.followsHub) || {}).feedKey,
+            hubDbSyncEnabled: ix.hubDbSyncEnabled,
             db:      { host: this.hubDb.host, port: this.hubDb.port, user: this.hubDb.user, pass: this.hubDb.pass },
             decoder: this['_live'].decoder,
             node:    this['_live'].node,
@@ -3059,7 +3138,8 @@ class AttestMirrorVenue {
             // subsystem that needs it) with the PER-INDEX overlay layered over it, and
             // null when neither was given so an unset venue builds the identical
             // environment it always did. One key, on purpose: see mergeIndexerExtraEnv.
-            extraEnv: mergeIndexerExtraEnv(this.indexerExtraEnv, indexerEnvOverlay(this.indexerEnv, i))
+            extraEnv: withChainResponseEnv(this.chainResponseActivation,
+                mergeIndexerExtraEnv(this.indexerExtraEnv, indexerEnvOverlay(this.indexerEnv, i)))
         });
 
         // --no-node-snapshot mirrors the package's own `api` script: the contract
@@ -4153,7 +4233,9 @@ class AttestMirrorVenue {
             // drill. Hub databases are still dropped: their contents belong to the
             // federation this run spawned and mean nothing to the next.
             const names = []
-                .concat(this.freshIndexers ? this.indexers.map((ix) => ix.mirrorDbName) : [])
+                .concat(this.freshIndexers
+                    ? this.indexers.filter((ix) => ix.ownsMirrorDb !== false).map((ix) => ix.mirrorDbName)
+                    : [])
                 .concat(this.freshIndexers ? this.indexers.map((ix) => ix.indexerDbName) : [])
                 .concat(ownedHubs.map((h) => h.dbName));
             for (const name of names) {
@@ -4368,6 +4450,10 @@ module.exports = {
     // The pure composition layer, exported for test/unit/helpers/attestMirrorVenue.test.js.
     assignFollowedHubs,
     hubExtraEnvFor,
+    withChainResponseEnv,
+    resolveChainResponseActivation,
+    CHAIN_RESPONSE_ENV,
+    MIRROR_ERA_CHAIN_RESPONSE_HEIGHT,
     planPorts,
     portCount,
     resolveVenueBasePort,
@@ -4395,6 +4481,8 @@ module.exports = {
     secondCoinHubEnv,
     indexerEnvOverlay,
     mergeIndexerExtraEnv,
+    indexerHubDbPlan,
+    resolveChainOnlyIndexers,
     // The barrier family and the gap between it and the grace table the venue pins.
     MIRROR_BARRIERS,
     mirrorBarrierReasons,

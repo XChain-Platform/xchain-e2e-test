@@ -3,6 +3,8 @@
 // Copyright (c) 2025-2026 Dankest, LLC
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+require('../../helpers/bridgeFederationSetup').request();
+
 const assert = require('assert');
 const crypto = require('crypto');
 const fs = require('fs');
@@ -17,9 +19,9 @@ const CryptoNetworks = require('../../../src/crypto_networks');
 const {
     MultiValidatorHub,
     ValidatorIdentity,
-    loadHubModule,
-    resolveHubFile
+    loadHubModule
 } = require('../../helpers/multiValidatorHubHelper');
+const { stageSignerFiles } = require('../../helpers/core/staged_signer');
 const { parseAnchorV0 } = require('../../helpers/anchorVersionHelper');
 const { startDisposableHubDb } = require('../../helpers/disposableHubDb');
 const { seedWeightSnapshot } = require('../../helpers/seededWeightSnapshot');
@@ -61,21 +63,8 @@ let preparedPayload = null;
     }
 
     function stageProductionSigner(addressInfo){
-        const examplePath = resolveHubFile('examples/doge-signer.example.js');
         signerDir = path.join(require('os').tmpdir(), 'xchain-anchor-order-signer-' + process.pid);
-        fs.rmSync(signerDir, { recursive: true, force: true });
-        fs.mkdirSync(path.join(signerDir, 'node_modules'), { recursive: true });
-        fs.copyFileSync(examplePath, path.join(signerDir, 'signer.js'));
-
-        for(const dep of ['xchain-sdk', 'dotenv']){
-            let target;
-            try { target = path.dirname(require.resolve(dep + '/package.json')); }
-            catch(e){
-                target = path.resolve(__dirname, '../../../../', dep);
-                if(!fs.existsSync(target)) throw new Error('cannot resolve ' + dep + ' for the staged signer');
-            }
-            fs.symlinkSync(target, path.join(signerDir, 'node_modules', dep), 'dir');
-        }
+        stageSignerFiles(signerDir);
 
         const network = CryptoNetworks.getBitcoinJsNetwork(COIN + '-' + NETWORK);
         process.env.DOGE_NETWORK = COIN + '-' + NETWORK;

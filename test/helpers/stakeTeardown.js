@@ -200,7 +200,11 @@ function outstanding(){
     return Array.from(ledger.values()).filter(e => !e.released)
 }
 
-function reset(){
+function reset(spec){
+    if(spec && spec.signingPubkey){
+        ledger.delete(entryKey(spec))
+        return
+    }
     ledger.clear()
 }
 

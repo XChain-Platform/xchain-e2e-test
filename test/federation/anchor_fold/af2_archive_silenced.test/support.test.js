@@ -11,11 +11,11 @@
 'use strict';
 
 const assert = require('assert');
-const fs = require('fs');
 const path = require('path');
 const { encode: wifEncode } = require('wif');
 const CryptoNetworks = require('../../../../src/crypto_networks');
-const { loadHubModule, resolveHubFile } = require('../../../helpers/multiValidatorHubHelper');
+const { loadHubModule } = require('../../../helpers/multiValidatorHubHelper');
+const { stageSignerFiles } = require('../../../helpers/core/staged_signer');
 
 async function indexedBtcBlock(){
     const url = process.env.BTC_INDEXER_API_URL;
@@ -47,20 +47,8 @@ async function unusedSnapshotBlock(indexerQuery){
 }
 
 function stageProductionSigner(addressInfo){
-    const example = resolveHubFile('examples/doge-signer.example.js');
     const signerDir = path.join(require('os').tmpdir(), 'xchain-fold-silenced-signer-' + process.pid);
-    fs.rmSync(signerDir, { recursive: true, force: true });
-    fs.mkdirSync(path.join(signerDir, 'node_modules'), { recursive: true });
-    fs.copyFileSync(example, path.join(signerDir, 'signer.js'));
-    for(const dependency of ['xchain-sdk', 'dotenv']){
-        let target;
-        try { target = path.dirname(require.resolve(dependency + '/package.json')); }
-        catch(internalError){
-            target = path.resolve(__dirname, '../../../../../', dependency);
-            if(!fs.existsSync(target)) throw new Error('cannot resolve ' + dependency + ' for the staged signer');
-        }
-        fs.symlinkSync(target, path.join(signerDir, 'node_modules', dependency), 'dir');
-    }
+    stageSignerFiles(signerDir);
     const network = CryptoNetworks.getBitcoinJsNetwork(COIN + '-' + NETWORK);
     process.env.DOGE_NETWORK = COIN + '-' + NETWORK;
     process.env.DOGE_ADDRESS = addressInfo.address;

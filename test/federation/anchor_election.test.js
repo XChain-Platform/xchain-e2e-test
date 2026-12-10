@@ -62,6 +62,8 @@
 
 'use strict';
 
+require('../helpers/bridgeFederationSetup').request();
+
 const { installHooks } = require('./anchor_election.test/support/hooks');
 const at1     = require('./anchor_election.test/01_at1_one_bundle.test');
 const at3     = require('./anchor_election.test/02_at3_missing_chain.test');

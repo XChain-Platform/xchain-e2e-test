@@ -104,6 +104,10 @@ function registerCallRefusalTests(ctx) {
 }
 
 function registerApiKeyTests(ctx) {
+    it('keeps the configured API key inside call()', function () {
+        assert.strictEqual(ctx.connector.requestResult, undefined);
+    });
+
     it('sends the configured API key to feequoteexact', async function () {
         ctx.connector = new XChainIndexerConnector(URL, PORT, 'suite-indexer-key');
         ctx.post.resolves({ data: { result: { supported: true } } });

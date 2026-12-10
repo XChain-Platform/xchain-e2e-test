@@ -36,9 +36,9 @@
 // writer leg (_resolveActiveStakeSourceId) uses these identical predicates,
 // locked by xchain-indexer/test/unit/anchor/reward_source_resolution.test.js.
 const assert = require('assert')
-const crypto = require('crypto')
 const path = require('path')
 const fs = require('fs')
+const crypto = require('crypto')
 const cryptoHelper = require('../helpers/core/cryptoHelper')
 const stakeHelper = require('../helpers/stakeHelper')
 const keyProof = require('../helpers/keyProof')

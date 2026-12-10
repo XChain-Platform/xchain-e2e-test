@@ -26,6 +26,7 @@ const assert = require('assert')
 const drive = require('../../attestMirror/helpers/barrierFamilyDrive')
 const rows = require('../../attestMirror/helpers/barrierFamilyRows')
 const fixture = require('../../attestMirror/helpers/barrierFamilyFixture')
+const { loadHubModule } = require('../../helpers/multiValidatorHubHelper')
 
 /** A rail whose miner lands a block after any tip read it is not paused for. */
 function stubRail (opts) {
@@ -65,6 +66,45 @@ function stubVenue (state) {
 }
 
 const FAST = { levelTimeoutMs: 400, intervalMs: 10 }
+
+describe('barrierFamilyDrive: product snapshot checkpoints are signed by venue hubs', function () {
+    const ValidatorIdentity = loadHubModule('src/validators/identity.js')
+    const { snapshotCheckpointCanonical } = loadHubModule('src/consensus/snapshot_checkpoint/canonical.js')
+    const identity = ValidatorIdentity.generate()
+    const signer = new ValidatorIdentity(identity.privkeyHex)
+    const checkpoint = {
+        chain: 'BTC', network: 'regtest', block_index: 94,
+        block_hash: '11'.repeat(32), state_root: '22'.repeat(32), state_root_version: 1,
+    }
+
+    function signedRow (overrides) {
+        const row = Object.assign({}, checkpoint, overrides || {})
+        row.validator_signatures = JSON.stringify([{
+            pubkey: identity.pubkeyHex, sig: signer.sign(snapshotCheckpointCanonical(checkpoint)),
+        }])
+        return row
+    }
+
+    it('accepts the product canonical signed by an expected venue hub', function () {
+        assert.deepStrictEqual(drive.snapshotCheckpointFaults(signedRow(), {
+            network: 'regtest', blockIndex: 94, pubkeys: [identity.pubkeyHex],
+        }), [])
+        assert.deepStrictEqual(drive.snapshotCheckpointFaults(signedRow({ block_index: 94n }), {
+            network: 'regtest', blockIndex: 94, pubkeys: [identity.pubkeyHex],
+        }), [], 'the MariaDB BIGINT transport must canonicalize to the signed integer')
+    })
+
+    it('rejects a foreign signer and a signature over another checkpoint', function () {
+        const foreign = drive.snapshotCheckpointFaults(signedRow(), {
+            network: 'regtest', blockIndex: 94, pubkeys: ['33'.repeat(32)],
+        })
+        assert.deepStrictEqual(foreign, ['snapshot checkpoint signer ' + identity.pubkeyHex + ' is not a venue hub'])
+        const tampered = signedRow({ state_root: '44'.repeat(32) })
+        assert.deepStrictEqual(drive.snapshotCheckpointFaults(tampered, {
+            network: 'regtest', blockIndex: 94, pubkeys: [identity.pubkeyHex],
+        }), ['snapshot checkpoint signature 0 does not verify'])
+    })
+})
 
 describe('barrierFamilyDrive: the chain is held before a leg keys anything on the next block', function () {
     it('pauses the miner before it reads the baseline tip', async function () {

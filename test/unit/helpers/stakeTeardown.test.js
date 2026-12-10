@@ -140,6 +140,13 @@ describe('stakeTeardown, the fixture-stake teardown policy', () => {
             teardown.registerStake({ addressInfo: addr('s1'), signingPubkey: 'aa', amount: '1000' })
             assert.strictEqual(teardown.outstanding().length, 1)
         })
+
+        it('resets only the selected stake while retaining earlier bookings', () => {
+            teardown.registerStake({ addressInfo: addr('earlier'), signingPubkey: 'aa', amount: '1000' })
+            teardown.registerStake({ addressInfo: addr('seat'), signingPubkey: 'bb', amount: '5000' })
+            teardown.reset({ signingPubkey: 'bb' })
+            assert.deepStrictEqual(teardown.outstanding().map(entry => entry.signingPubkey), ['aa'])
+        })
     })
 
     describe('readCapabilitySet', () => {

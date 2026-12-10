@@ -53,31 +53,40 @@ const dotenv = require('dotenv')
 dotenv.config({ quiet: true })
 
 const assert = require('assert')
+const fs = require('fs')
+const path = require('path')
+
+const {
+    FIXED_SEEDS,
+    assertGenesisVerifierIdentities,
+    blocksToNextEpoch,
+    seedGenesisVerifierEnv,
+} = require('../helpers/nodeProofIdentities')
+// Seed verifier identities before hub modules snapshot their bootstrap environment.
+seedGenesisVerifierEnv(process.env)
 
 const cryptoHelper       = require('../helpers/core/cryptoHelper')
 const stakeHelper        = require('../helpers/stakeHelper')
 const gasHelper          = require('../helpers/gasHelper')
 const transactionHelper  = require('../helpers/core/transactionHelper')
 const { MultiValidatorHub, ValidatorIdentity } = require('../helpers/multiValidatorHubHelper')
+const drill = require('../helpers/node_proof_drill')
 const { requireFederationEnv, assertCleanValidatorSet } = require('../helpers/federationGuards')
 
 // Regtest bitcoind JSON-RPC endpoint (with creds) the FULL hubs answer from.
+// Read process.env because every in-process regtest hub shares this RPC endpoint.
 const COIN_RPC = process.env.FULLNODE_BTC_RPC_URL || ''
 
-// FIXED (deterministic) Ed25519 seeds for the three validators. The indexer's
-// eligible-verifier bootstrap is its FULLNODE.GENESIS_VERIFIERS config, which a
-// separate process must be told BEFORE the verdict lands, so the genesis pubkeys
-// can't be random per run. Seeds 0+1 are the two FULL hubs (and the genesis
-// verifiers); seed 2 is the LIGHT hub. Configure the regtest indexer with
-// FULLNODE_GENESIS_VERIFIERS = the pubkeys of seeds 0+1 (printed by
-// `node test/federation/printNodeProofVerifiers.js`, or below at run start).
-const FIXED_SEEDS = [
-    '01'.repeat(32),   // full hub 0 (genesis verifier)
-    '02'.repeat(32),   // full hub 1 (genesis verifier)
-    '03'.repeat(32),   // light hub 2
-]
+// Fix deterministic Ed25519 seeds for the three validators.
+// Reuse keys because the indexer and hubs bootstrap from separate environments.
 
-// Small, regtest-friendly cadence so an epoch boundary is reached quickly.
+// Assign seeds 0+1 to the FULL hubs and genesis verifiers; assign seed 2 to the LIGHT hub.
+// Apply the Compose override before the indexer starts through the isolated-stack driver.
+
+// Hub v1.0.0 resolves consensus cadence from the coin registry. POLL_MS and
+// COLLECT_MS control local timing; the other values support older checkouts.
+
+// Preserve registry cadence 144/100 so every v1 hub evaluates identical consensus windows.
 const FULLNODE_CFG = {
     CHALLENGE_INTERVAL_BLOCKS:    5,
     CONFIRM_DEPTH:                2,
@@ -86,7 +95,7 @@ const FULLNODE_CFG = {
     REWARD_SHARE:                 '0.25',
     POLL_MS:                      2000,
     COLLECT_MS:                   8000,   // long enough for the peer full hub's XNODE_ANSWER to reach the leader before the PASS list closes (so a verdict carries both, not just the leader)
-    // GENESIS_VERIFIERS filled in once identities are generated (below).
+    // GENESIS_VERIFIERS is also populated below for older hub checkouts.
 }
 
 async function internalSettleStack() {
@@ -115,6 +124,12 @@ let mvh        = null
 let identities = null
 let fullPubkeys = []   // hubs 0,1
 let lightPubkey = null // hub 2
+let legPaths   = null  // per-leg spend log, spend-state and log directories
+let consoleTee = null  // leg-wide capture of every in-process hub's output
+
+function fullNodeEngines() {
+    return mvh.hubs.map(hub => hub.getFullNodeChallenge && hub.getFullNodeChallenge()).filter(Boolean)
+}
 
 async function startNodeProofHubs() {
     // Fixed (deterministic) identities so GENESIS_VERIFIERS can name the two
@@ -125,17 +140,27 @@ async function startNodeProofHubs() {
     })
     fullPubkeys = [identities[0].pubkeyHex, identities[1].pubkeyHex]
     lightPubkey = identities[2].pubkeyHex
-    console.log('NODEPROOF genesis verifiers (set indexer FULLNODE_GENESIS_VERIFIERS to these):')
+    assertGenesisVerifierIdentities(identities)
+    console.log('NODEPROOF genesis verifiers:')
     console.log('  ' + fullPubkeys.join(','))
 
+    // Fresh spend log and spend-state per hub per leg: a reused log makes a later
+    // leg refuse a repeated epoch height as already spent.
+    legPaths = drill.createLegPaths({ hubCount: 3 })
+    consoleTee = drill.teeConsole(path.join(legPaths.logDir, 'hubs.log'))
     mvh = new MultiValidatorHub({
         count: 3,
+        perHubP2pConfig: index => drill.hubSpendConfig(legPaths, index),
         identities,
         fullnode: Object.assign({}, FULLNODE_CFG, { GENESIS_VERIFIERS: fullPubkeys }),
         // Hubs 0,1 = full (coin RPC); hub 2 = light (no coin node).
         coinRpcUrls: [COIN_RPC, COIN_RPC, null],
     })
     await mvh.start()
+    await mvh.synchronizeNodeProofPollers()
+    drill.assertNoEpochsPreSpent(
+        fs.readFileSync(path.join(legPaths.logDir, 'hubs.log'), 'utf8'),
+        fullNodeEngines())
 }
 
 async function stakeNodeProofClaimants() {
@@ -195,11 +220,16 @@ async function setupNodeProof() {
     await configureNodeProofPublisher()
 }
 
+// Hub output and spend artifacts are captured before the hubs stop, so a missed
+// verdict can be diagnosed from the leg's own log directory.
 async function teardownNodeProof() {
+    if (mvh && legPaths) drill.captureHubArtifacts(fullNodeEngines(), legPaths)
     if (mvh) {
         await mvh.stop()
         await mvh.dropDatabases()
     }
+    if (consoleTee) consoleTee.stop()
+    consoleTee = null
 }
 
 async function verifiesFullValidators() {
@@ -233,6 +263,53 @@ async function verifiesFullValidators() {
             'LIGHT validator (no coin node) must NOT be verified')
 }
 
+// A second passing epoch exists only once the tip crosses the next epoch boundary,
+// which is a whole interval past the first; mine that distance in one step.
+async function mineToNextEpoch() {
+    const rows = await internalIdxQuery(
+        'SELECT MAX(epoch_height) AS epoch FROM full_node_verifications WHERE passed = 1', [])
+    const last = rows && rows[0] && rows[0].epoch !== null ? Number(rows[0].epoch) : null
+    const blocks = blocksToNextEpoch(Number(await nodeConnector.getBlockCount()), last)
+    if (blocks > 0) await regtestMinerConnector.generateBlocks(blocks)
+}
+
+async function passingEpochsByPubkey() {
+    const rows = await internalIdxQuery(`SELECT ip.pubkey AS pubkey, COUNT(DISTINCT fv.epoch_height) AS epochs
+                       FROM full_node_verifications fv
+                       JOIN index_pubkeys ip ON ip.id = fv.signing_pubkey_id
+                      WHERE fv.passed = 1
+                      GROUP BY ip.pubkey`, [])
+    return new Map(rows.map(r => [String(r.pubkey).toLowerCase(), Number(r.epochs)]))
+}
+
+async function verdictLanded(epoch) {
+    const rows = await internalIdxQuery(
+        'SELECT COUNT(*) AS n FROM full_node_verifications WHERE epoch_height = ? AND passed = 1', [epoch])
+    return Number(rows[0].n) > 0
+}
+
+// One epoch: mine to the boundary, wait (mining nothing) for the hubs to open the
+// challenge, then mine one block at a time inside the accept window until the
+// verdict lands. Racing past the window strands the verdict.
+async function driveOneEpoch() {
+    const engines = fullNodeEngines()
+    const before = drill.newestRoundEpoch(engines)
+    await mineToNextEpoch()
+    const epoch = await drill.waitWithoutMining(() => {
+        const newest = drill.newestRoundEpoch(engines)
+        return newest !== null && (before === null || newest > before) ? newest : null
+    }, { timeoutMs: 60000, pollMs: 1000 })
+    if (epoch === null) return
+    const budget = drill.verdictMineBudget(
+        drill.resolveAcceptWindow(engines, FULLNODE_CFG.VERDICT_ACCEPT_WINDOW_BLOCKS))
+    await drill.mineUntilVerdict({
+        budget,
+        mineOne: () => regtestMinerConnector.generateBlocks(1),
+        verdictLanded: () => verdictLanded(epoch),
+        settle: () => new Promise(r => setTimeout(r, 2000)),
+    })
+}
+
 async function accruesFullHubVerdicts() {
         // Reward-only model: there is NO slashing. The full-node reward tranche is
         // gated on a PARTICIPATION RATE over a trailing window (db.getFullNodeParticipation
@@ -242,21 +319,14 @@ async function accruesFullHubVerdicts() {
         // DISTINCT-epoch passes for a positive pass-rate. Mine across several epochs and
         // assert that participation gap directly (the input the reward gate reads).
         const wantFull = fullPubkeys.map(p => p.toLowerCase())
-        // DISTINCT passing epochs per pubkey = the participation numerator.
-        const sql = `SELECT ip.pubkey AS pubkey, COUNT(DISTINCT fv.epoch_height) AS epochs
-                       FROM full_node_verifications fv
-                       JOIN index_pubkeys ip ON ip.id = fv.signing_pubkey_id
-                      WHERE fv.passed = 1
-                      GROUP BY ip.pubkey`
         let byPubkey = new Map()
         const deadline = Date.now() + 240000
         while (Date.now() < deadline) {
-            const rows = await internalIdxQuery(sql, [])
-            byPubkey = new Map(rows.map(r => [String(r.pubkey).toLowerCase(), Number(r.epochs)]))
+            byPubkey = await passingEpochsByPubkey()
             if (wantFull.every(pk => (byPubkey.get(pk) || 0) >= 2)) break
-            await regtestMinerConnector.generateBlocks(1)   // advance the tip so the engine ticks
-            await new Promise(r => setTimeout(r, 2000))
+            await driveOneEpoch()
         }
+        byPubkey = await passingEpochsByPubkey()
         for (const pk of wantFull) {
             assert((byPubkey.get(pk) || 0) >= 2,
                 'FULL validator should accrue ≥2 passing epochs (positive pass-rate): ' + pk.slice(0, 16) + '...')

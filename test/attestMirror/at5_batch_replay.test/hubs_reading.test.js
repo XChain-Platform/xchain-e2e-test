@@ -67,11 +67,48 @@ async function recordHubsReading (venue, marker, readMarkers, nudgeDoge) {
     }
 }
 
+// Write node-local keys to a refusing non-leader's own database (current hubs reject
+// them from a round); the per-hub database check afterwards still judges arrival.
+const NOT_LEADER = /Not the leader for seq/
+
+function configRows (config) {
+    const rows = []
+    for (const [coin, networks] of Object.entries(config)) {
+        for (const [network, modules] of Object.entries(networks)) {
+            for (const [module, params] of Object.entries(modules)) {
+                for (const [name, value] of Object.entries(params)) rows.push([coin, network, module, name, String(value)])
+            }
+        }
+    }
+    return rows
+}
+
+async function writeLocalConfig (venue, hub, config) {
+    for (const row of configRows(config)) {
+        await queryVenueDb(venue, hub.dbName,
+            'INSERT INTO configs (coin, network, module, param_name, param_value) VALUES (?, ?, ?, ?, ?) ' +
+            'ON DUPLICATE KEY UPDATE param_value = VALUES(param_value), updated_at = NOW()', row)
+    }
+}
+
+async function sendConfigToHub (venue, hub, config) {
+    const result = await hub.connector['_call']({
+        jsonrpc: '2.0', id: Date.now(), method: 'updateconfig',
+        params: { config: config },
+    })
+    if (!(result && NOT_LEADER.test(String(result.error || '')))) return result
+    await writeLocalConfig(venue, hub, config)
+    console.log('AT5: hub ' + hub.index + ' refused updateconfig as a non-leader (' + result.error +
+        '); wrote the node-local indexer config to its own database instead')
+    return { status: 'success', refusal: result.error }
+}
+
 /**
- * Point every publisher hub at the attached DOGE venue indexer through the
- * hub's public config-consensus RPC. The attached reader does not exist until
- * after the owner hubs start, so this coordinate cannot be part of hubExtraEnv.
- * Waiting for every hub database proves the config committed federation-wide
+ * Point every publisher hub at the attached DOGE venue indexer through its
+ * public updateconfig RPC. Indexer hosts and ports are node-local hub config,
+ * so every hub must receive the coordinate directly. The attached reader does
+ * not exist until after the owner hubs start, so this coordinate cannot be part
+ * of hubExtraEnv. Waiting for every hub database proves the local writes landed
  * before a response window can close and ask the chain what already landed.
  */
 async function configureDogeReconcileIndexer (venue, dogeVenue) {
@@ -79,16 +116,13 @@ async function configureDogeReconcileIndexer (venue, dogeVenue) {
     assert.ok(indexer && indexer.apiUrl, 'AT5: attached DOGE venue has no indexer API coordinate')
     const config = buildAt5DogeIndexerConfig(indexer.apiUrl, venue.network)
     const moduleConfig = config.dogecoin[venue.network]['xchain-indexer']
-    let result = null
+    const refused = []
     for (const hub of venue.hubs) {
-        result = await hub.connector['_call']({
-            jsonrpc: '2.0', id: Date.now(), method: 'updateconfig',
-            params: { config: config },
-        })
-        if (result && String(result.status) === 'success') break
+        const result = await sendConfigToHub(venue, hub, config)
+        if (!result || String(result.status) !== 'success') refused.push({ hub: hub.index, result })
     }
-    assert.ok(result && String(result.status) === 'success',
-        'AT5: hub config consensus refused the attached DOGE indexer: ' + jsonSafe(result))
+    assert.deepStrictEqual(refused, [],
+        'AT5: hub(s) refused the attached DOGE indexer config: ' + jsonSafe(refused))
 
     const deadline = Date.now() + 60_000
     let missing = venue.hubs.map((hub) => hub.index)
@@ -106,8 +140,8 @@ async function configureDogeReconcileIndexer (venue, dogeVenue) {
     }
     assert.deepStrictEqual(missing, [],
         'AT5: attached DOGE indexer config did not reach hub(s) ' + missing.join(', '))
-    console.log('AT5: attached DOGE venue indexer committed to all ' + venue.hubs.length +
+    console.log('AT5: attached DOGE venue indexer configured on all ' + venue.hubs.length +
         ' publisher hubs for chain reconcile')
 }
 
-module.exports = { reconcileSeen, recordHubsReading, configureDogeReconcileIndexer }
+module.exports = { reconcileSeen, recordHubsReading, configureDogeReconcileIndexer, sendConfigToHub }

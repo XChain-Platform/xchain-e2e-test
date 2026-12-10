@@ -321,6 +321,13 @@ function createRailEnv(coin, network, code, chainEnv, db, isolated) {
     return env;
 }
 
+// The installer publishes a regtest miner on the host loopback only, so a rail routed
+// through a host address reaches its miner by <CODE>_REGTEST_MINER_URL (a container
+// name on a shared docker network) instead.
+function minerHost(code, host) {
+    return process.env[code + '_REGTEST_MINER_URL'] || host;
+}
+
 function createRailGlobals(rail, nodeCreds) {
     const { coin, network, code, host, db } = rail;
     const nodeConnector = new BlockchainConnector(host, rail.ports.node, nodeCreds.user, nodeCreds.pass);
@@ -336,7 +343,7 @@ function createRailGlobals(rail, nodeCreds) {
         indexerConnector: new XChainIndexerConnector(host, rail.ports.indexer, process.env[code + '_INDEXER_API_KEY'] || process.env.INDEXER_API_KEY || null),
         explorerConnector: new XChainExplorerConnector(host, rail.ports.explorer),
         indexerDatabase: new Database(db.host, db.port, db.name, db.user, db.pass),
-        regtestMinerConnector: new RegtestMinerConnector(host, rail.ports.miner,
+        regtestMinerConnector: new RegtestMinerConnector(minerHost(code, host), rail.ports.miner,
             process.env[code + '_MINER_API_KEY'] || process.env.MINER_API_KEY || null, nodeConnector),
     };
 }
@@ -491,6 +498,7 @@ module.exports = {
     resolveNodeConfigSidecar,
     reconcileVenueDbCredential,
     createRail,
+    createRailGlobals,
     railFailures,
     withRail,
     enterRail,

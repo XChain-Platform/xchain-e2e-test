@@ -37,6 +37,19 @@ function registerSelectionTests () {
     })
 }
 
+function registerOptInTests () {
+    it('runs an opt-in leg only when it is named, never in a default list', function () {
+        const f = fixture()
+        const optIn = path.join('test', 'attestMirror', 'view_change', 'v.test.js')
+        fs.mkdirSync(path.join(f.root, path.dirname(optIn)), { recursive: true })
+        fs.writeFileSync(path.join(f.root, optIn), '')
+        assert.deepStrictEqual(runner.listLegs(f.root, [optIn]), [optIn])
+        assert.deepStrictEqual(runner.listLegs(f.root, ['test/attestMirror/view_change/*.test.js']), [optIn])
+        assert.ok(!runner.listLegs(f.root, []).includes(optIn), 'a default list must not walk an opt-in directory')
+        assert.ok(!runner.listLegs(f.root, ['test/attestMirror/*.test.js', 'test/attestMirror/barrier_family/*.test.js']).includes(optIn))
+    })
+}
+
 function registerLifecycleTests () {
     it('allocates a unique stack per leg, waits for both readiness gates and tears every stack down', async function () {
         const f = fixture()
@@ -81,5 +94,6 @@ describe('attest-mirror aggregate runner: selection and lifecycle', function () 
     restoreFakeEnv()
 
     registerSelectionTests()
+    registerOptInTests()
     registerLifecycleTests()
 })

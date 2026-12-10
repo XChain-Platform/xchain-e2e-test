@@ -22,9 +22,9 @@
  *   3. EXECUTE the contract.
  *   4. The three hubs poll the indexer, detect the request, each fetches
  *      the body via http_get, broadcasts ATTEST_PROPOSE; PBFT runs
- *      PROPOSE → PREPARE → COMMIT; leader publishes ATTEST v1 (response)
- *      on-chain.
- *   5. Indexer processes the response, fires the callback EXECUTE,
+ *      PROPOSE, PREPARE and COMMIT; every hub stores the finalized response.
+ *   5. The response is delivered through the indexer's hub mirror table. The
+ *      indexer verifies it, synthesizes ATTEST v1 and fires the callback EXECUTE;
  *      contract state records the response payload.
  *
  * Unlike test/actions/attestation.test.js (which uses MockAttestationValidator
@@ -80,9 +80,13 @@ const cryptoHelper = require('../helpers/core/cryptoHelper')
 const stakeHelper = require('../helpers/stakeHelper')
 const gasHelper = require('../helpers/gasHelper')
 const vmHelper = require('../helpers/vmHelper')
-const transactionHelper = require('../helpers/core/transactionHelper')
 const { MultiValidatorHub } = require('../helpers/multiValidatorHubHelper')
 const { requireFederationEnv, assertCleanValidatorSet } = require('../helpers/federationGuards')
+const {
+    REGTEST_RESPONSE_MIRROR_CONFIG,
+    waitForHubResponseRows,
+    mirrorResponseToIndexer
+} = require('./support/attest_response_mirror_delivery')
 
 async function internalSettleStack() {
     // Wait until mempool is empty + tracker is caught up, so subsequent
@@ -144,7 +148,10 @@ async function startHttpServer() {
 async function startAndStakeHubs() {
     // 2) Bring up three in-process hubs. Each gets its own DB + P2P port
     //    + Ed25519 signing key.
-    mvh = new MultiValidatorHub({ count: 3 })
+    mvh = new MultiValidatorHub({
+        count: 3,
+        extraP2pConfig: REGTEST_RESPONSE_MIRROR_CONFIG
+    })
     await mvh.start()
     const pubkeys = mvh.getPubkeys()
 
@@ -195,19 +202,6 @@ async function prepareContract() {
     const deploy = await vmHelper.sendDeployV0(owner, CONTRACT_CODE, 500000)
     assert.strictEqual(deploy.contract.status, 'valid', 'deploy should be valid')
     contractIndex = deploy.contract.action_index
-
-    // 6) Fund a publisher address and wire it as each hub's broadcast hook.
-    //    Only the round leader actually invokes the hook (followers no-op),
-    //    so a single shared funded address is safe across all 3 hubs.
-    const publisherAddr = await cryptoHelper.getNewFundedAddress(
-        'mvh-publisher', COIN, NETWORK, null, 'legacy', 0, 0.02
-    )
-    await regtestMinerConnector.generateBlocks(2)
-    await internalSettleStack()
-    mvh.setBroadcastHook(async (wirePayload) => {
-        const txHash = await transactionHelper.createAndSendTransaction(publisherAddr, wirePayload)
-        return { txid: txHash }
-    })
 }
 
 async function setUpMultiHub(context) {
@@ -235,16 +229,36 @@ async function waitForMultiHubResponse(requestId) {
     // they fetch. Mine extras so the round actually fires within polling.
     await regtestMinerConnector.generateBlocks(6)
 
-    // The hubs poll the indexer every 15s for new pending requests, then
-    // run PBFT and the leader publishes ATTEST v1 (response) on-chain.
-    // Allow generous time for the full cycle: poll latency + fetch + PBFT
-    // PROPOSE/PREPARE/COMMIT + on-chain broadcast + indexer-side response
-    // handling + callback EXECUTE.
-    return indexerDatabase.waitForAttestationResponse({
+    // The hubs poll the indexer, run PBFT and each persist the finalized row.
+    // This federation fixture hand-delivers one hub's row at the same mirror
+    // table seam hub_db_sync owns in production, then mines the binding block.
+    const hubRows = await waitForHubResponseRows({
+        hubs: mvh.hubs,
+        requestId,
+        network: NETWORK,
+        timeoutMs: 180_000
+    })
+    await mirrorResponseToIndexer(indexerDatabase, hubRows[0])
+    await regtestMinerConnector.generateBlocks(2)
+    const response = await indexerDatabase.waitForAttestationResponse({
         requestId:      requestId,
         responseStatus: 'ok',
         status:         'valid'
     }, 180_000)
+    return { hubRows, response }
+}
+
+function assertHubResponseRows(rows, pubkeys) {
+    for (const row of rows) {
+        assert.strictEqual(row.status, 'ok', 'each hub should hold an ok response')
+        assert.strictEqual(row.response_payload, FIXED_BODY, 'each hub should hold the agreed payload')
+        const hubSignatures = JSON.parse(row.signatures)
+        assert(hubSignatures.length >= 3,
+            'each hub response should carry at least 3 signatures, got ' + hubSignatures.length)
+        const signedBy = new Set(hubSignatures.map((signature) => String(signature.pubkey).toLowerCase()))
+        for (const pubkey of pubkeys)
+            assert(signedBy.has(pubkey.toLowerCase()), 'hub response omitted signer ' + pubkey.slice(0, 16) + '...')
+    }
 }
 
 describe('Phase B: multi-hub PBFT for ATTEST v0 (request) (redundancy=3)', function () {
@@ -271,8 +285,12 @@ describe('Phase B: multi-hub PBFT for ATTEST v0 (request) (redundancy=3)', funct
         assert.strictEqual(Number(request.redundancy), 3)
         const requestId = request.request_id
 
-        const response = await waitForMultiHubResponse(requestId)
-        assert(response, 'attestation_responses row should land with status=ok')
+        const delivered = await waitForMultiHubResponse(requestId)
+        const response = delivered.response
+        assert(response, 'mirror response should synthesize a valid ATTEST v1 row')
+        assert.strictEqual(response.tx_hash, null, 'mirror response should have no chain transaction')
+
+        assertHubResponseRows(delivered.hubRows, mvh.getPubkeys())
 
         const sigs = await indexerDatabase.getAttestationValidatorSignatures(response.action_index)
         assert(sigs.length >= 3, 'expected ≥3 verified validator signatures, got ' + sigs.length)

@@ -4,6 +4,8 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+require('../helpers/bridgeFederationSetup').request()
+
 const FOLD_ENV = 'XC_ANCHOR_FOLD_REGTEST_ACTIVATION'
 const priorFoldEnv = process.env[FOLD_ENV]
 

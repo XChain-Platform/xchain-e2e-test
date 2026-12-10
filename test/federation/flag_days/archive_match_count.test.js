@@ -6,6 +6,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  ********************************************************************/
 
+require('../../helpers/bridgeFederationSetup').request();
+
 const assert = require('assert');
 const crypto = require('crypto');
 const fs = require('fs');
@@ -17,9 +19,9 @@ const CryptoNetworks = require('../../../src/crypto_networks');
 const {
     MultiValidatorHub,
     ValidatorIdentity,
-    loadHubModule,
-    resolveHubFile
+    loadHubModule
 } = require('../../helpers/multiValidatorHubHelper');
+const { stageSignerFiles } = require('../../helpers/core/staged_signer');
 const { startDisposableHubDb } = require('../../helpers/disposableHubDb');
 const { seedWeightSnapshot } = require('../../helpers/seededWeightSnapshot');
 const { archiveCountCases } = require('../../helpers/flag_days/archive_count_cases');
@@ -82,22 +84,9 @@ async function indexerQuery(sql, params){
     finally { await conn.release(); }
 }
 
-function signerDependencyPath(dep){
-    try { return path.dirname(require.resolve(dep + '/package.json')); }
-    catch(e){
-        const target = path.resolve(__dirname, '../../../', dep);
-        if(!fs.existsSync(target)) throw e;
-        return target;
-    }
-}
-
 function stageProductionSigner(addressInfo){
     signerDir = path.join(require('os').tmpdir(), 'xchain-archive-count-signer-' + process.pid);
-    fs.rmSync(signerDir, { recursive: true, force: true });
-    fs.mkdirSync(path.join(signerDir, 'node_modules'), { recursive: true });
-    fs.copyFileSync(resolveHubFile('examples/doge-signer.example.js'), path.join(signerDir, 'signer.js'));
-    for(const dep of ['xchain-sdk', 'dotenv'])
-        fs.symlinkSync(signerDependencyPath(dep), path.join(signerDir, 'node_modules', dep), 'dir');
+    stageSignerFiles(signerDir);
 
     const network = CryptoNetworks.getBitcoinJsNetwork(COIN + '-' + NETWORK);
     process.env.DOGE_NETWORK = COIN + '-' + NETWORK;

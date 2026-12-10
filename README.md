@@ -4,8 +4,8 @@
 # XChain Platform End-to-End Test Suite
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.21.0-blue" alt="Version">
-  <img src="https://img.shields.io/badge/tests-3%2C399%2B%20passing-brightgreen" alt="Tests">
+  <img src="https://img.shields.io/badge/version-1.0.2-blue" alt="Version">
+  <img src="https://img.shields.io/badge/tests-5%2C487%2B%20passing-brightgreen" alt="Tests">
   <img src="https://img.shields.io/badge/node-%3E%3D22-green" alt="Node">
   <img src="https://img.shields.io/badge/license-AGPL--3.0--or--later-blue" alt="License">
 </p>
@@ -18,7 +18,7 @@ End-to-end Mocha test suite for the XChain Platform. Exercises the full platform
 
 ## Features
 
-- **27 ACTION test suites:** ISSUE (V0-V5), SEND (V0-V3), MINT, DESTROY, ORDER, DISPENSER, SWAP, DIVIDEND, AIRDROP, FILE, MESSAGE, BROADCAST, ADDRESS, LINK, LIST, CALLBACK, BATCH, SWEEP, SLEEP, COINPAY, STAKE, DEPLOY, EXECUTE, DEPOSIT, WITHDRAW
+- **33 ACTION test suites:** ADDRESS, AIRDROP, ATTEST, BATCH, BROADCAST, CALLBACK, COINPAY, COLLECT, DELEGATE, DEPLOY, DEPOSIT, DESTROY, DISPENSER, DIVIDEND, EXECUTE, FILE, ISSUE, LINK, LIST, MESSAGE, MINT, ORDER, PRICE, ROLLCALL, SEND, SLASH, SLEEP, STAKE, SWAP, SWEEP, UNSTAKE, WITHDRAW, XBRIDGE
 - **Full transaction lifecycle:** BIP39/BIP32 wallet generation, regtest funding, PSBT construction, signing, broadcast, mining, indexer verification
 - **7 service connectors:** BlockchainConnector, XChainUtxoTrackerConnector, XChainEncoderConnector, XChainIndexerConnector, XChainHubConnector, RegtestMinerConnector, and MariaDB Database class
 - **Hub auto-discovery:** falls back to xchain-hub for service endpoint resolution when env vars are not set
@@ -127,9 +127,9 @@ says so; it never overwrites real content. Remove a symlink it created with
 
 | Command | Description |
 |---|---|
-| `npm test` | Full action test suite (27 ACTION types, `--timeout 0`, requires live stack, 305 tests) |
-| `npm run test:unit` | Unit tests (1,644 tests, no services required) |
-| `npm run test:integration` | Integration tests (334 tests: 117 stubbed I/O + 142 live) |
+| `npm test` | Full action test suite (27 ACTION types, `--timeout 0`, requires live stack, 315 tests) |
+| `npm run test:unit` | Unit tests (3,547 tests, no services required) |
+| `npm run test:integration` | Integration tests (487 tests: 117 stubbed I/O + 142 live) |
 | `npm run test:e2e` | E2E meta-tests (38 tests, validates suite against live services) |
 | `npm run test:smoke` | Smoke tests (18 tests, quick bootstrap and connectivity checks) |
 | `npm run test:boundary` | Boundary tests (145 tests, edge cases and limits) |
@@ -137,11 +137,11 @@ says so; it never overwrites real content. Remove a symlink it created with
 | `npm run test:fuzz:quick` | Quick fuzz (30s timeout, 170 tests) |
 | `npm run test:chaos` | Chaos engineering tests (80 tests, failure injection) |
 | `npm run test:chaos:quick` | P0 chaos only (23 tests) |
-| `npm run test:regression` | Full regression suite (178 tests, P0+P1+P2) |
-| `npm run test:regression:p0` | Regression P0: critical gate (138 tests, < 500ms) |
-| `npm run test:regression:p0p1` | Regression P0+P1: merge gate (158 tests, < 500ms) |
+| `npm run test:regression` | Full regression suite (190 tests, P0+P1+P2) |
+| `npm run test:regression:p0` | Regression P0: critical gate (150 tests, < 500ms) |
+| `npm run test:regression:p0p1` | Regression P0+P1: merge gate (170 tests, < 500ms) |
 | `npm run test:perf` | Performance tests with custom reporter (18 tests) |
-| `npm run test:perf:actions` | Performance-instrumented action tests (305 tests) |
+| `npm run test:perf:actions` | Performance-instrumented action tests (315 tests) |
 | `npm run test:perf:e2e` | Performance-instrumented E2E tests (38 tests) |
 | `npm run test:mutate` | Mutation testing, Phase 1 (unit tests only) |
 | `npm run test:mutate:integration` | Mutation testing, Phase 2 (unit + stubbed integration; the Docker-backed live suites are excluded so the score is host-independent) |
