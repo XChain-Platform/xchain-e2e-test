@@ -12,11 +12,15 @@
 
 const assert = require('assert')
 
+// Loading the drill runs its dotenv.config(), which would hand a checkout's .env ports
+// to every later unit case; the keys it adds are dropped again once the require returns.
+const envKeysBeforeDrill = new Set(Object.keys(process.env))
 const {
     planAnchors, waitForReplayAttestationSnapshots, snapshotWaitHook,
 } = require('../../attestMirror/helpers/at5ReplaySnapshots')
 const { replayVenueOpts, btcReplayVenueOpts } = require('../../attestMirror/at5_batch_replay.test/chain_only_replay.test.js')
 const { AttestMirrorVenue, buildHubEnv } = require('../../helpers/attestMirrorVenue')
+for (const key of Object.keys(process.env)) if (!envKeysBeforeDrill.has(key)) delete process.env[key]
 
 const rows = (...blocks) => blocks.map((b) => ({ snapshot_block: b }))
 

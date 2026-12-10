@@ -93,10 +93,17 @@ function fixture(options = {}) {
 }
 
 describe('bridgeFederationSetup', () => {
+    // A DOGE COIN_CODE left behind makes every later chainRail case read as an isolated DOGE rail.
+    let savedGlobals
     beforeEach(() => {
         helper._resetForTests()
+        savedGlobals = { COIN_CODE: global.COIN_CODE, NETWORK: global.NETWORK }
         global.COIN_CODE = 'DOGE'
         global.NETWORK = 'regtest'
+    })
+
+    afterEach(() => {
+        Object.assign(global, savedGlobals)
     })
 
     it('is inert until a scoped suite requests federation setup', async () => {
