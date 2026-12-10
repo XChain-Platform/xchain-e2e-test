@@ -164,9 +164,10 @@ class VenueMethods {
         const o = opts || {};
         const timeoutMs = Number(o.timeoutMs || 120000);
         const everyMs = Number(o.everyMs || 2000);
-        const deadline = Date.now() + timeoutMs;
+        // Monotonic, so a wall-clock step cannot cut the budget short or stretch it.
+        const deadline = performance.now() + timeoutMs;
         let lastError = null;
-        while (Date.now() < deadline) {
+        while (performance.now() < deadline) {
             try { if (await predicate()) return true; } catch (e) { lastError = e; }
             await new Promise((r) => setTimeout(r, everyMs));
         }
