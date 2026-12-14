@@ -86,8 +86,12 @@ module.exports = {
         if (testAddress == null){
             throw new Error("unsupported addressType \""+addressType+"\" (supported: legacy, segwit)")
         }
-        wallet["addresses"].push({privateKey: address.privateKey, publicKey: address.publicKey, address:testAddress})
-        return {mnemonic: wallet.mnemonic, privateKey: address.privateKey, publicKey: address.publicKey, address:testAddress}
+        // bip32 5.x returns plain Uint8Arrays, while callers and the teardown zeroing guards
+        // need Buffers (toString('hex'), Buffer.isBuffer, fill), so convert once here.
+        const privateKey = Buffer.from(address.privateKey)
+        const publicKey = Buffer.from(address.publicKey)
+        wallet["addresses"].push({privateKey, publicKey, address:testAddress})
+        return {mnemonic: wallet.mnemonic, privateKey, publicKey, address:testAddress}
     },
     
     // Base backoff between funding attempts; doubles each retry (500ms, 1000ms).
