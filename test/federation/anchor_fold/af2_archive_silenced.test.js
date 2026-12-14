@@ -19,6 +19,7 @@ const {
     MultiValidatorHub, ValidatorIdentity, loadHubModule
 } = require('../../helpers/multiValidatorHubHelper');
 const { startDisposableHubDb } = require('../../helpers/disposableHubDb');
+const { skipOrRequire } = require('../../helpers/federationGuards');
 const { seedWeightSnapshot } = require('../../helpers/seededWeightSnapshot');
 const { silenceArchiveAttestor } = require('../../helpers/byzantineFaults');
 const { parseAnchorV3 } = require('../../helpers/anchor_fold/parse_anchor_v3');
@@ -343,10 +344,7 @@ function registerSuite(){
         delete process.env.XDEX_SEED_LOCAL_VALIDATOR;
         process.env.XCHAIN_CONFIRMATIONS_DOGE = '1';
         hubDb = await startDisposableHubDb({ forceDocker: true, name: HUB_DB_NAME });
-        if(!hubDb){
-            console.log('Skipping ANCHOR fold archive-silenced acceptance: no Docker available for the disposable hub DB');
-            this.skip();
-        }
+        if(!hubDb) skipOrRequire(this, 'ANCHOR fold archive-silenced acceptance: no Docker available for the disposable hub DB');
         SAP = loadHubModule('src/anchor/publisher.js');
         SCE = loadHubModule('src/anchor/checkpoint_engine.js');
         const address = await cryptoHelper.getNewFundedAddress(

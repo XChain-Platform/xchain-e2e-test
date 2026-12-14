@@ -7,6 +7,7 @@
 const assert = require('assert');
 
 const { startDisposableHubDb } = require('../../helpers/disposableHubDb');
+const { skipOrRequire } = require('../../helpers/federationGuards');
 const { OracleBatchReplayNode } = require('../../helpers/oracleBatchReplay');
 const { anchorRowsDigest } = require('../../helpers/anchor_fold/anchor_fold_readings');
 const { normalizeAnchorRowsForDigest } = require('../../helpers/anchor_fold/normalize_digest_rows');
@@ -118,10 +119,7 @@ describe('ANCHOR fold unarmed replay', function () {
         assert.strictEqual(process.env.XC_ANCHOR_FOLD_REGTEST_ACTIVATION, undefined,
             'the fold activation override remains unset');
         const result = await runReplayComparison();
-        if (result.reason) {
-            console.log('Skipping ANCHOR fold unarmed replay: ' + result.reason);
-            this.skip();
-        }
+        if (result.reason) return skipOrRequire(this, 'ANCHOR fold unarmed replay: ' + result.reason);
         console.log('    replayed ' + result.rows + ' anchor_actions rows through block ' +
             result.targetHeight + ' with digest ' + result.digest);
     });

@@ -16,6 +16,7 @@ const {
     loadHubModule
 } = require('../../helpers/multiValidatorHubHelper');
 const { startDisposableHubDb } = require('../../helpers/disposableHubDb');
+const { skipOrRequire } = require('../../helpers/federationGuards');
 const { seedWeightSnapshot } = require('../../helpers/seededWeightSnapshot');
 
 const CheckpointEngine = loadHubModule('src/anchor/checkpoint_engine.js');
@@ -105,10 +106,7 @@ async function setupHubs(){
         forceDocker: true,
         name: 'xchain-anchor-fold-follower-' + process.pid
     });
-    if(!hubDb){
-        console.log('Skipping ANCHOR fold follower recomputation: no Docker available for the disposable hub DB');
-        this.skip();
-    }
+    if(!hubDb) skipOrRequire(this, 'ANCHOR fold follower recomputation: no Docker available for the disposable hub DB');
     mvh = new MultiValidatorHub({
         count: 2, basePort: 34600,
         startCrossChain: true, startAttestation: false,

@@ -25,6 +25,7 @@ const {
 } = require('../../helpers/multiValidatorHubHelper');
 const { stageSignerFiles } = require('../../helpers/core/staged_signer');
 const { startDisposableHubDb } = require('../../helpers/disposableHubDb');
+const { skipOrRequire } = require('../../helpers/federationGuards');
 const { corruptFinalChunk } = require('../../helpers/anchor_fold/corrupt_final_chunk');
 const { statusesForAction } = require('../../helpers/anchor_fold/action_row_statuses');
 const { ensureOpenIndexerDatabase } = require('../../helpers/anchor_fold/indexer_pool');
@@ -270,7 +271,7 @@ async function setup(){
         port: HUB_DB_PORT,
         name: HUB_DB_NAME
     });
-    if(!hubDb) return;
+    if(!hubDb) return skipOrRequire(this, 'ANCHOR fold late CRC scope: no Docker available for the disposable hub DB');
     mvh = new MultiValidatorHub({
         count: 1,
         basePort: 31600,
@@ -314,10 +315,6 @@ describe('ANCHOR fold late CRC verdict scope', function () {
     after(teardown);
 
     it('keeps every chain section valid and invalidates only the archive row', async function () {
-        if(!hubDb){
-            console.log('Skipping ANCHOR fold late CRC scope: no Docker available for the disposable hub DB');
-            this.skip();
-        }
         const wire = foldedWire();
         await publishCorruptedArchive(wire);
         const observed = await waitForArchiveVerdict(wire.chunks.length);

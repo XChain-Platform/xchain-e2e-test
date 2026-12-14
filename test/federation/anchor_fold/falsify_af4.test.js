@@ -61,7 +61,7 @@ function skipReason(run) {
     assert.strictEqual(run.child.status, 0, 'skipped driver exited ' + run.child.status + ':\n' + runDetails(run))
     assert.strictEqual(run.report.stats.failures, 0, 'skipped driver also failed:\n' + runDetails(run))
     assert.strictEqual(run.report.stats.pending, 1, 'driver skipped an unexpected number of tests')
-    const match = String(run.child.stdout || '').match(/Skipping ANCHOR fold unarmed replay:[^\r\n]*/)
+    const match = String(run.child.stdout || '').match(/\[skip\] ANCHOR fold unarmed replay:[^\r\n]*/)
     assert.ok(match, 'driver skipped without its printed reason')
     return match[0]
 }
