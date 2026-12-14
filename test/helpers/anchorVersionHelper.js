@@ -66,10 +66,15 @@ let internalHubFlagDays = null;
 // injects its own flagDays never needs an xchain-hub checkout on disk.
 function hubFlagDays(){
     if(!internalHubFlagDays){
-        const ckpt = loadHubModule('src/checkpoint_commitment_activation.js');
-        const ar   = loadHubModule('src/consensus/gates/anchor_reward_gate.js');
+        // The checkpoint-commitment flag-day is a registry row, read by the hub
+        // through canonical_forms.isCheckpointCommitmentActive (the one reader its
+        // suffix, rootless guard and bundle selector share). A hub that moves or
+        // renames either module fails this load, which is the point.
+        const forms = loadHubModule('src/anchor/checkpoint_engine/canonical_forms.js');
+        const ar    = loadHubModule('src/consensus/gates/anchor_reward_gate.js');
         internalHubFlagDays = {
-            isCheckpointCommitmentActive: ckpt.isCheckpointCommitmentActive,
+            isCheckpointCommitmentActive: (snapshotBlock, network) =>
+                forms.isCheckpointCommitmentActive({ network, snapshot_block: snapshotBlock }),
             isAnchorRewardActive:         ar.isAnchorRewardActive,
             isArchiveRewardActive:        ar.isArchiveRewardActive
         };

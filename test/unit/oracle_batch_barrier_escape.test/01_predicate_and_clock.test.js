@@ -16,25 +16,26 @@
  ********************************************************************/
 
 const assert = require('assert');
-const { drill, REPO_ROOT, protocolTime, HubDbSync, haveHubDbSync, B, PREV_11_DESC, RUN5_DEFERRAL_SAMPLES, GRACE_S } = require('./helpers/fixtures.js');
+const { drill, REPO_ROOT, protocolTime, HubDbSync, makeHubDbSync, haveHubDbSync, B, PREV_11_DESC, RUN5_DEFERRAL_SAMPLES, GRACE_S } = require('./helpers/fixtures.js');
 
 function registerPredicateMirror() {
-    // The differential test. `_priceTimeSyncSatisfied` is the code that
+    // The differential test. `priceTimeSyncSatisfied` is the code that
     // actually decides; anything the drill says about the barrier that this
     // disagrees with is a second definition of the barrier, which is the one
     // thing the attribution must never become.
-    it('agrees with hub_db_sync._priceTimeSyncSatisfied on every case', function () {
-        if (!haveHubDbSync) return this.skip();
-        const proto = HubDbSync.prototype;
+    it('agrees with hub_db_sync.priceTimeSyncSatisfied on every case', function () {
+        if (!haveHubDbSync(this)) return;
 
+        // No block height is passed, so the height-keyed admission era stays off and
+        // the predicate reduces to the two clock clauses the drill mirrors.
         const shipped = (maxTs, watermark, blockTime) => {
-            const inst = Object.create(proto);
+            const inst = makeHubDbSync();
             inst.priceBootstrapped     = true;
-            inst['_priceMirrorRefloor']   = false;
+            inst._priceMirrorRefloor   = false;
             inst.priceSyncMaxTimestamp = maxTs;
             inst.streamWatermark       = watermark;
             inst.priceWatermarkGraceS  = GRACE_S;
-            return inst['_priceTimeSyncSatisfied'](blockTime);
+            return inst.priceTimeSyncSatisfied(blockTime);
         };
 
         const blockTime = B.barrierBlockTime;
@@ -81,7 +82,8 @@ function registerReadingGapsAndGrace() {
     });
 
     it('is pinned to the grace the indexer freezes', function () {
-        if (!HubDbSync || !HubDbSync.HUB_SYNC_WATERMARK_GRACE_S) return this.skip();
+        if (!haveHubDbSync(this)) return;
+        assert.ok(HubDbSync.HUB_SYNC_WATERMARK_GRACE_S, 'the indexer no longer exports its grace table');
         assert.strictEqual(Number(HubDbSync.HUB_SYNC_WATERMARK_GRACE_S.price), GRACE_S,
             'the drill reasons about a grace the indexer no longer uses');
     });

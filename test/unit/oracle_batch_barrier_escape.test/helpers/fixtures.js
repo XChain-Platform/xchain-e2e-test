@@ -16,6 +16,7 @@
  ********************************************************************/
 
 const path   = require('path');
+const { siblingsRequired } = require('../../../helpers/sibling_checkout.js');
 
 const drill = require('../../../drills/lib/oracle_batch_barrier_testnet.js');
 
@@ -26,18 +27,51 @@ const REPO_ROOT = path.join(__dirname, '..', '..', '..', '..', '..');
 // the consensus half of this file would be worse than a gap.
 // ABSENCE may skip; PRESENT-BUT-BROKEN must be red. Resolving is guarded, the
 // load is not, so a sibling that exists and throws fails this file rather than
-// turning the consensus half of it into a silent pass.
+// turning the consensus half of it into a silent pass. Under
+// XCHAIN_REQUIRE_SIBLINGS=1 the siblings were declared supplied, so a module
+// that does not resolve is a failure too, never a skip.
 function sibling(rel) {
     const p = path.join(REPO_ROOT, 'xchain-indexer', 'src', rel);
-    try { require.resolve(p); } catch (e) { return null; }
+    try { require.resolve(p); } catch (e) {
+        if (siblingsRequired())
+            throw new Error('XCHAIN_REQUIRE_SIBLINGS=1 but xchain-indexer/src/' + rel + ' does not resolve: ' + e.message);
+        return null;
+    }
     return require(p);
 }
 const protocolTime = sibling('consensus/protocol_time.js');
 // hub_db_sync.js exports the CLASS itself (module.exports = HubDbSync), with the
 // constants hung off it as properties.
 const HubDbSync    = sibling('hub/hub_db_sync.js');
-const haveHubDbSync = typeof HubDbSync === 'function' &&
-    typeof HubDbSync.prototype['_priceTimeSyncSatisfied'] === 'function';
+
+// A real HubDbSync, built the way the indexer's own unit tests build one: a stub
+// db handle and a hub url, no socket opened and no bootstrap started. The
+// instance reads as drained so the price mirror counts as certified, which is
+// the state a caught-up indexer is in when the barrier is judged.
+function makeHubDbSync() {
+    const sync = new HubDbSync({ doQuery: async () => [{ h: 0 }] },
+        { hubUrl: 'http://hub.invalid', network: 'regtest' });
+    sync._bootstrapDrained = true;
+    return sync;
+}
+
+// The shipped predicate and the mirror status reader, or a skip when the
+// indexer sibling is not checked out. A sibling that IS checked out but no
+// longer carries the class or the methods this drill reads has been renamed
+// away from the drill: that is a failure in every mode, never a skip.
+function haveHubDbSync(ctx) {
+    if (HubDbSync === null) {
+        if (siblingsRequired())
+            throw new Error('XCHAIN_REQUIRE_SIBLINGS=1 but xchain-indexer/src/hub/hub_db_sync.js does not resolve');
+        ctx.skip();
+        return false;
+    }
+    for (const m of ['priceTimeSyncSatisfied', 'mirrorStatus']) {
+        if (typeof HubDbSync !== 'function' || typeof HubDbSync.prototype[m] !== 'function')
+            throw new Error('xchain-indexer HubDbSync no longer has ' + m + '(); retarget this drill at its replacement');
+    }
+    return true;
+}
 
 // ---------------------------------------------------------------------------
 // Run 5's own readings
@@ -97,4 +131,4 @@ function statusSeries(fromAt, toAt, stepS) {
     return out;
 }
 
-module.exports = { drill, REPO_ROOT, sibling, protocolTime, HubDbSync, haveHubDbSync, B, PREV_11_DESC, RUN5_DEFERRAL_SAMPLES, GRACE_S, statusSeries };
+module.exports = { drill, REPO_ROOT, sibling, protocolTime, HubDbSync, makeHubDbSync, haveHubDbSync, B, PREV_11_DESC, RUN5_DEFERRAL_SAMPLES, GRACE_S, statusSeries };
