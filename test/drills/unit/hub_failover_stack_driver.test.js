@@ -36,7 +36,8 @@ function registerDefaultTargetTests () {
     it('targets the sibling two-hub compose stack by default', function () {
         const config = createConfig({})
         assert.match(config.composeFile, /xchain-node[/]\.github[/]hub-failover[/]compose\.yml$/)
-        assert.match(config.stateFile, /xchain-e2e-test[/]tmp[/]hub-failover-driver-state\.json$/)
+        const repoRoot = path.resolve(__dirname, '../../..')
+        assert.strictEqual(config.stateFile, path.join(repoRoot, 'tmp', 'hub-failover-driver-state.json'))
         assert.strictEqual(config.project, 'hub-failover')
     })
 }
