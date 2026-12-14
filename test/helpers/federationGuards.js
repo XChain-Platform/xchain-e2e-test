@@ -70,6 +70,21 @@ function requireFederationEnv(ctx, opts){
     return false
 }
 
+// Gate a suite that answers from a live coin node on that node's JSON-RPC URL. Without it
+// the suite cannot run, and a skip would read as a pass, so a run that requires federation
+// fails instead. Returns true when the URL is present; otherwise throws or skips via ctx.
+function requireCoinRpc(ctx, rpcUrl, envName){
+    if (rpcUrl) return true
+    const msg = envName + ' is not set (the regtest coin node JSON-RPC endpoint is required)'
+    if (internalMustRun()){
+        throw new Error('E2E_REQUIRE_FEDERATION is set but ' + msg +
+            '. Provide the endpoint or unset the flag to allow skipping.')
+    }
+    console.warn('SKIP: ' + msg)
+    ctx.skip()
+    return false
+}
+
 // Assert the chain has no pre-existing active validators BEFORE the suite
 // stakes its own. A polluted chain makes responsible-set selection
 // nondeterministic for the test hubs. Fails fast with a fix instruction
@@ -169,6 +184,7 @@ function requireResponsibleValidator(ctx, request, pubkey, label){
 
 module.exports = {
     requireFederationEnv,
+    requireCoinRpc,
     assertCleanValidatorSet,
     pinnedResponsibleSet,
     isResponsibleFor,
