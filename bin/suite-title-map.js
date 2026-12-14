@@ -26,6 +26,7 @@
  *   node bin/suite-title-map.js --timings <file>
  *   node bin/suite-title-map.js --script test:unit
  *   node bin/suite-title-map.js --compare <pin> [--rename-map <file>]
+ * A compare pin with failingTitles requires that exact per-script failure set.
  *
  ********************************************************************/
 
@@ -162,12 +163,16 @@ function collect(scriptName, script) {
         pendingCount: (report.pending || []).length,
         failureCount: (report.failures || []).length,
     };
+    const failingTitles = Array.from(new Set((report.failures || [])
+        .map((failure) => failure.fullTitle)
+        .filter((title) => typeof title === 'string'))).sort();
     if (result.status !== 0) {
         return {
             error: `Mocha exited ${result.status} with ${counts.failureCount} failure(s)`,
             fileCount: Object.keys(sorted).length,
             titleCount,
             files: sorted,
+            ...(failingTitles.length ? { failingTitles } : {}),
             ...counts,
             timing,
         };
@@ -272,10 +277,25 @@ function validatePin(pin, expectedScripts) {
         }
         if (entry.fileCount !== fileNames.length) problems.push(`${name} fileCount does not match files`);
         if (entry.titleCount !== titleCount) problems.push(`${name} titleCount does not match title sets`);
+        if (Object.prototype.hasOwnProperty.call(entry, 'failingTitles')) {
+            if (typeof entry.error !== 'string') problems.push(`${name} has failingTitles without error`);
+            if (!Array.isArray(entry.failingTitles) || entry.failingTitles.length === 0) {
+                problems.push(`${name} failingTitles must be a nonempty array`);
+            } else {
+                if (entry.failingTitles.some((title) => typeof title !== 'string' || !/^[a-f0-9]{64}$/.test(title))) {
+                    problems.push(`${name} failingTitles contains a non-sha256 title`);
+                }
+                if (new Set(entry.failingTitles).size !== entry.failingTitles.length) {
+                    problems.push(`${name} failingTitles contains duplicates`);
+                }
+            }
+        }
         const fields = Object.keys(entry).sort().join(',');
-        const expectedFields = typeof entry.error === 'string'
-            ? 'error,fileCount,files,titleCount'
-            : 'fileCount,files,titleCount';
+        const expectedFields = [
+            ...(typeof entry.error === 'string' ? ['error'] : []),
+            ...(Object.prototype.hasOwnProperty.call(entry, 'failingTitles') ? ['failingTitles'] : []),
+            'fileCount', 'files', 'titleCount',
+        ].sort().join(',');
         if (fields !== expectedFields) problems.push(`${name} has unexpected fields`);
     }
     if (runnableScripts === 0) problems.push('scripts has no collected test suite');
@@ -308,7 +328,13 @@ function toPin(map) {
     if (map.titleEncoding === 'sha256') return map;
     const titleSets = {};
     for (const key of Object.keys(map.titleSets)) titleSets[key] = map.titleSets[key].map(titleDigest);
-    return { titleEncoding: 'sha256', titleSets, scripts: map.scripts };
+    const scripts = {};
+    for (const [name, entry] of Object.entries(map.scripts)) {
+        scripts[name] = entry.failingTitles
+            ? { ...entry, failingTitles: entry.failingTitles.map(titleDigest) }
+            : entry;
+    }
+    return { titleEncoding: 'sha256', titleSets, scripts };
 }
 
 function timingRecord(map) {
@@ -344,6 +370,12 @@ function expand(map, scriptName) {
 function titleIndex(map, titles) {
     const hashed = map.titleEncoding === 'sha256';
     return new Map(titles.map((title) => [hashed ? title : titleDigest(title), title]));
+}
+
+function failingTitleIndex(map, scriptName) {
+    const entry = map.scripts[scriptName];
+    if (!entry || !entry.failingTitles) return new Map();
+    return titleIndex(map, entry.failingTitles);
 }
 
 function compare(pin, fresh, renames, only) {
@@ -387,6 +419,20 @@ function compare(pin, fresh, renames, only) {
             }
             for (const [digest, title] of afterTitles) {
                 if (!beforeTitles.has(digest)) differences.push({ script: name, kind: 'title_added', file: relative, title });
+            }
+        }
+        if (Object.prototype.hasOwnProperty.call(pin.scripts[name], 'failingTitles')) {
+            const beforeFailures = failingTitleIndex(pin, name);
+            const afterFailures = failingTitleIndex(fresh, name);
+            for (const [digest, title] of beforeFailures) {
+                if (!afterFailures.has(digest)) {
+                    differences.push({ script: name, kind: 'failing_title_dropped', title });
+                }
+            }
+            for (const [digest, title] of afterFailures) {
+                if (!beforeFailures.has(digest)) {
+                    differences.push({ script: name, kind: 'failing_title_added', title });
+                }
             }
         }
     }
