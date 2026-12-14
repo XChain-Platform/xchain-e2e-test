@@ -68,8 +68,23 @@ is_doge_federation_leg() {
     esac
 }
 
+# The seated hub carries the capability file every validator install writes, so it runs
+# with the same capability config as a validator hub. The floors come from the hub's own
+# coins registry, so they cannot drift.
+write_doge_federation_capabilities() {
+    mkdir -p "${stack_dir}/hub-caps"
+    "$node_bin" -e '
+const coins = require(require("path").join(process.argv[1], "src", "coins", "index.js"))
+const canonical = coins.getCoinConfig("BTC", "regtest").STAKING.CAPABILITIES
+const caps = {}
+for (const name of Object.keys(canonical)) caps[name] = { MIN_STAKE: String(canonical[name].MIN_STAKE) }
+process.stdout.write(JSON.stringify({ CAPABILITIES: caps }, null, 2) + "\n")
+' "$build_hub" > "${stack_dir}/hub-caps/capabilities.json"
+}
+
 configure_doge_federation_hub() {
     hub_override=${stack_dir}/compose.bridge-hub.yml
+    write_doge_federation_capabilities
     # Every value is a double-quoted string: the regtest key is all digits, and
     # an unquoted one parses as a number that compose renders in exponent form.
     printf '%s\n' \
@@ -80,7 +95,10 @@ configure_doge_federation_hub() {
         '      ORACLE_EPOCH_START: "1704067200000"' \
         '      P2P_VALIDATOR_ADDR: "ws://hub:10001"' \
         '      SIGNING_PRIVKEY_HEX: "0404040404040404040404040404040404040404040404040404040404040404"' \
-        '      DOGE_INDEXER_URL: "http://doge-indexer:3004"' > "$hub_override"
+        '      DOGE_INDEXER_URL: "http://doge-indexer:3004"' \
+        '      HUB_CAPABILITY_CONFIG: "/XChainHub/caps/capabilities.json"' \
+        '    volumes:' \
+        '      - "./hub-caps:/XChainHub/caps:ro"' > "$hub_override"
     docker compose --env-file "${stack_dir}/.env" -p "$project" \
         -f "${stack_dir}/compose.yml" -f "$hub_override" up -d --wait hub
 }
