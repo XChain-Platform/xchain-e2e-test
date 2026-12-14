@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.3] - 2026-12-14
+
+### Changed
+
+- A required federation leg fails when its prerequisites are missing instead of passing silently.
+- The attestation drills deliver responses by the route their era names and bind them on chain.
+- Suite title maps record exact failing titles and exit 3 when a Mocha run fails.
+- The venue gate pins the stack compose file, and node-proof fails without its RPC URL.
+
+### Fixed
+
+- The getNewAddress helper returns Buffer keys again after the bip32 5 upgrade.
+- The hub-failover drill skips when docker is not usable.
+
 ## [1.0.2] - 2026-12-10
 
 ### Changed
