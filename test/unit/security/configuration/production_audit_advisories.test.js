@@ -85,6 +85,19 @@ function pinnedRange(name) {
         || (pkg.devDependencies || {})[name];
 }
 
+// The floor the shared guard enforces for a package, or null when it does not
+// list it. Read while the rows are registered, so a package the shared guard
+// starts listing gains its comparison row without anyone adding it here.
+function sharedFloor(name) {
+    const companion = fs.readFileSync(
+        path.join(__dirname, 'dependency_advisories.test.js'), 'utf8');
+    const re = new RegExp(
+        `\\{\\s*name:\\s*'${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}',`
+        + '\\s*minSafe:\\s*\\[\\s*(\\d+),\\s*(\\d+),\\s*(\\d+)\\s*\\]');
+    const match = re.exec(companion);
+    return match ? [Number(match[1]), Number(match[2]), Number(match[3])] : null;
+}
+
 // An override alone does not move an entry npm has already locked: npm
 // re-resolves a lock entry only when the locked version falls outside
 // the range. Assert the resolved version rather than trusting the pin.
@@ -131,17 +144,12 @@ function advisoryChecks() {
                 `installed ${adv.name} is ${installed}, inside the vulnerable range (fixed in ${floor})`);
         });
 
-        it(`ADV-19: the shared guard's ${adv.name} floor is not above the one enforced here`, function () {
-            const companion = fs.readFileSync(
-                path.join(__dirname, 'dependency_advisories.test.js'), 'utf8');
-            const re = new RegExp(
-                `\\{\\s*name:\\s*'${adv.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}',`
-                + '\\s*minSafe:\\s*\\[\\s*(\\d+),\\s*(\\d+),\\s*(\\d+)\\s*\\]');
-            const match = re.exec(companion);
-            // Not every package guarded here is listed there; qs is not today.
-            if (!match) return this.skip();
+        // A package the shared guard does not list (qs today) has no floor to
+        // compare against, so it gets no row rather than one that can only skip.
+        const shared = sharedFloor(adv.name);
+        if (!shared) return;
 
-            const shared = [Number(match[1]), Number(match[2]), Number(match[3])];
+        it(`ADV-19: the shared guard's ${adv.name} floor is not above the one enforced here`, function () {
             assert.ok(cmp(adv.minSafe, shared) >= 0,
                 `dependency-advisories.test.js now pins ${adv.name} at ${shared.join('.')}, above the `
                 + `${floor} enforced here. Raise this file's floor to match, or drop the row if the `
