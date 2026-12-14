@@ -1,0 +1,233 @@
+'use strict'
+
+/*********************************************************************
+ *
+ * Copyright © 2025-2026 Dankest, LLC
+ * Based on XChain Platform by Dankest, LLC - https://dankest.llc
+ *
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ *
+ ********************************************************************/
+
+const assert = require('assert')
+
+const {
+    CONFIRMATION_BLOCKS,
+    BIND_BLOCKS,
+    responseDeliveryEra,
+    expectedWireVersion,
+    recordingBroadcastHook,
+    parseResponseWire,
+    assertChainWireAdmission,
+    waitForResponseBroadcast,
+    deliverResponse
+} = require('../../federation/support/attest_response_delivery')
+
+const RID = 'ab'.repeat(32)
+const PUBKEYS = ['11'.repeat(32), '22'.repeat(32), '33'.repeat(32)]
+const BODY = '{"score":42,"meta":"multihub"}'
+
+function wire(version, requestId) {
+    const head = ['ATTEST', String(version), requestId, 'http_get', Buffer.from(BODY).toString('base64'), 'ok', '200']
+    if (version === 7) head.push('1765000000', 'BTC:120')
+    head.push(String(PUBKEYS.length))
+    for (const pubkey of PUBKEYS) head.push(pubkey, 'cd'.repeat(64))
+    return head.join('|')
+}
+
+// A stand-in for the hub's era predicate module, answering from fixed gate heights the way
+// gate_registry.activeAt does: active when the request block is at or above the height.
+function eraModule(heights) {
+    const module = {
+        isMirrorEraRequest: (network, block) => block >= heights.mirror &&
+            !(heights.chain !== undefined && block >= heights.chain)
+    }
+    if (heights.chain !== undefined) module.isChainEraRequest = (network, block) => block >= heights.chain
+    return module
+}
+
+function clock() {
+    let tick = 0
+    return () => tick++
+}
+
+// A chain-era mesh: the round finalizes, no hub writes a mirror row, and the leader hands the
+// v7 wire to the publisher hook.
+function chainEraVenue() {
+    const mined = []
+    const recorder = recordingBroadcastHook(async () => 'ef'.repeat(32))
+    const waits = []
+    return {
+        mined,
+        recorder,
+        waits,
+        hubs: [0, 1, 2].map(() => ({ db: { doQuery: async () => [] } })),
+        mine: async (n) => {
+            mined.push(n)
+            if (mined.length === 1) await recorder.hook(wire(7, RID))
+        },
+        indexerDatabase: {
+            getConnection: async () => { throw new Error('the chain era must not write a mirror row') },
+            waitForAttestationResponse: async (params) => {
+                waits.push(params)
+                return { request_id: RID, tx_hash: 'ef'.repeat(32) }
+            }
+        }
+    }
+}
+
+describe('attest response delivery', function () {
+    describe('responseDeliveryEra', function () {
+        it('reads the committed regtest chain-response height 0 as the chain era', function () {
+            assert.strictEqual(responseDeliveryEra(eraModule({ mirror: 0, chain: 0 }), 'regtest', 412), 'chain')
+        })
+
+        it('reads a request below a pinned chain-response height as the mirror era', function () {
+            assert.strictEqual(
+                responseDeliveryEra(eraModule({ mirror: 0, chain: 9999999999 }), 'regtest', 412), 'mirror')
+        })
+
+        it('reads a request below both heights as the legacy era', function () {
+            assert.strictEqual(responseDeliveryEra(eraModule({ mirror: 500, chain: 900 }), 'regtest', 412), 'legacy')
+        })
+
+        it('never answers chain for a hub release without the chain-response predicate', function () {
+            assert.strictEqual(responseDeliveryEra(eraModule({ mirror: 0 }), 'regtest', 412), 'mirror')
+        })
+
+        it('refuses a request block that is not a height', function () {
+            assert.throws(() => responseDeliveryEra(eraModule({ mirror: 0, chain: 0 }), 'regtest', null),
+                /non-negative integer, got null/)
+        })
+    })
+
+    it('expects v7 on chain, v1 in the legacy era and no wire on the mirror', function () {
+        assert.strictEqual(expectedWireVersion('chain'), 7)
+        assert.strictEqual(expectedWireVersion('legacy'), 1)
+        assert.strictEqual(expectedWireVersion('mirror'), null)
+    })
+
+    describe('parseResponseWire', function () {
+        it('reads the v7 effective time, admission map and every signer', function () {
+            const parsed = parseResponseWire(wire(7, RID))
+            assert.strictEqual(parsed.version, 7)
+            assert.strictEqual(parsed.requestId, RID)
+            assert.strictEqual(parsed.body, BODY)
+            assert.strictEqual(parsed.effectiveTime, '1765000000')
+            assert.strictEqual(parsed.admitBlocks, 'BTC:120')
+            assert.deepStrictEqual(parsed.signatures.map((s) => s.pubkey), PUBKEYS)
+        })
+
+        it('reads a v1 wire with the signature count straight after meta', function () {
+            const parsed = parseResponseWire(wire(1, RID))
+            assert.strictEqual(parsed.version, 1)
+            assert.strictEqual(parsed.effectiveTime, undefined)
+            assert.strictEqual(parsed.signatures.length, 3)
+        })
+
+        it('refuses a wire whose signature count disagrees with its fields', function () {
+            assert.throws(() => parseResponseWire(wire(7, RID) + '|ff'), /signature count 3 does not match 7/)
+        })
+
+        it('refuses a wire that is not an ATTEST response', function () {
+            assert.throws(() => parseResponseWire('ATTEST|0|' + RID), /not an ATTEST v1 or v7 response/)
+        })
+    })
+
+    describe('assertChainWireAdmission', function () {
+        it('passes a v7 wire with a canonical effective time and an admission map', function () {
+            assert.doesNotThrow(() => assertChainWireAdmission(parseResponseWire(wire(7, RID))))
+            assert.doesNotThrow(() => assertChainWireAdmission({ effectiveTime: '0', admitBlocks: 'BTC:0,DOGE:7' }))
+        })
+
+        it('refuses an effective time that is not a canonical integer spelling', function () {
+            for (const effectiveTime of ['01765000000', '1765000000.0', '-1', '', undefined])
+                assert.throws(() => assertChainWireAdmission({ effectiveTime, admitBlocks: 'BTC:120' }),
+                    /effective time is not a canonical integer/, JSON.stringify(effectiveTime))
+        })
+
+        it('refuses an empty or missing admission map', function () {
+            for (const admitBlocks of ['', undefined])
+                assert.throws(() => assertChainWireAdmission({ effectiveTime: '1765000000', admitBlocks }),
+                    /empty admission map/)
+        })
+
+        it('refuses an admission map entry that is not COIN:height', function () {
+            assert.throws(() => assertChainWireAdmission({ effectiveTime: '1765000000', admitBlocks: 'btc:120' }),
+                /not COIN:height/)
+        })
+    })
+
+    it('records each broadcast with the txid the hub is handed back', async function () {
+        const recorder = recordingBroadcastHook(async (sent) => sent.length.toString(16).padStart(64, '0'))
+        const result = await recorder.hook(wire(7, RID))
+        assert.strictEqual(recorder.broadcasts.length, 1)
+        assert.strictEqual(recorder.broadcasts[0].wire, wire(7, RID))
+        assert.deepStrictEqual(result, { txid: recorder.broadcasts[0].txid })
+    })
+
+    it('records a sent transaction even when the confirmation wait after it throws', async function () {
+        const recorder = recordingBroadcastHook(async (sent, onBroadcast) => {
+            onBroadcast('ef'.repeat(32))
+            throw new Error('transaction not confirmed in 60000ms')
+        })
+        await assert.rejects(recorder.hook(wire(7, RID)), /not confirmed/)
+        assert.deepStrictEqual(recorder.broadcasts, [{ wire: wire(7, RID), txid: 'ef'.repeat(32) }])
+    })
+
+    it('names the missing broadcast when the leader never sends', async function () {
+        const recorder = recordingBroadcastHook(async () => 'ef'.repeat(32))
+        await recorder.hook(wire(7, 'cd'.repeat(32)))
+        await assert.rejects(
+            waitForResponseBroadcast({ recorder, requestId: RID, timeoutMs: 2, pollMs: 1, now: clock(), sleep: async () => {} }),
+            /response broadcast for request ab.* \(1 broadcast\(s\) recorded\)/)
+    })
+
+    it('delivers a chain-era response on chain without waiting for hub mirror rows', async function () {
+        const venue = chainEraVenue()
+        const delivered = await deliverResponse(Object.assign({
+            era: 'chain', requestId: RID.toUpperCase(), network: 'regtest',
+            timeoutMs: 50, pollMs: 1, now: clock(), sleep: async () => {}
+        }, venue))
+
+        assert.deepStrictEqual(venue.mined, [CONFIRMATION_BLOCKS, BIND_BLOCKS])
+        assert.strictEqual(delivered.era, 'chain')
+        assert.strictEqual(delivered.wire.version, 7)
+        assert.strictEqual(delivered.sent.txid, delivered.response.tx_hash)
+        assert.deepStrictEqual(venue.waits, [{ requestId: RID.toUpperCase(), responseStatus: 'ok', status: 'valid' }])
+    })
+
+    it('still delivers a mirror-era response through every hub row and the table seam', async function () {
+        const inserted = []
+        const row = { request_id: RID, status: 'ok' }
+        const delivered = await deliverResponse({
+            era: 'mirror', requestId: RID, network: 'regtest', timeoutMs: 50, pollMs: 1, now: clock(),
+            sleep: async () => {},
+            hubs: [0, 1, 2].map(() => ({ db: { doQuery: async () => [row] } })),
+            mine: async () => {},
+            indexerDatabase: {
+                getConnection: async () => ({
+                    query: async (sql, params) => { inserted.push(params); return {} },
+                    release: async () => {}
+                }),
+                waitForAttestationResponse: async () => ({ request_id: RID, tx_hash: null })
+            }
+        })
+        assert.strictEqual(delivered.hubRows.length, 3)
+        assert.strictEqual(inserted.length, 1)
+        assert.strictEqual(delivered.response.tx_hash, null)
+    })
+
+    it('fails at the wait, naming the era, when the indexer never binds the broadcast', async function () {
+        const venue = chainEraVenue()
+        venue.indexerDatabase.waitForAttestationResponse = async () => null
+        await assert.rejects(deliverResponse(Object.assign({
+            era: 'chain', requestId: RID, network: 'regtest', timeoutMs: 50, pollMs: 1, now: clock(),
+            sleep: async () => {}
+        }, venue)), /the chain-era ok response for request ab.* never landed/)
+    })
+
+    it('refuses an era it has no route for', async function () {
+        await assert.rejects(deliverResponse({ era: 'relay', mine: async () => {} }), /unknown era "relay"/)
+    })
+})

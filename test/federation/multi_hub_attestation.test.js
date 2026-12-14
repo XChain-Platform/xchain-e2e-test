@@ -22,10 +22,19 @@
  *   3. EXECUTE the contract.
  *   4. The three hubs poll the indexer, detect the request, each fetches
  *      the body via http_get, broadcasts ATTEST_PROPOSE; PBFT runs
- *      PROPOSE, PREPARE and COMMIT; every hub stores the finalized response.
- *   5. The response is delivered through the indexer's hub mirror table. The
- *      indexer verifies it, synthesizes ATTEST v1 and fires the callback EXECUTE;
- *      contract state records the response payload.
+ *      PROPOSE, PREPARE and COMMIT and the round finalizes.
+ *   5. The response reaches the indexer by the route the request's era names,
+ *      read from the hubs' own era predicate. In the chain-response era (regtest
+ *      from height 0, mainnet from BTC 981500, testnet from 166300) the leader
+ *      broadcasts an ATTEST v7 through the publisher hook and the next block binds
+ *      it. That hook is a recording BTC sender standing in for a BTC-declaring
+ *      operator signer, which the hub's production wiring does not supply at 1.0.2,
+ *      so this leg proves hub consensus and indexer binding, not the production
+ *      publisher route. In the mirror era every hub stores the finalized row and
+ *      one copy enters the indexer's hub mirror table, where the indexer
+ *      synthesizes ATTEST v1.
+ *      Either way the indexer verifies the signatures and fires the callback
+ *      EXECUTE; contract state records the response payload.
  *
  * Unlike test/actions/attestation.test.js (which uses MockAttestationValidator
  * and broadcasts a hand-signed response, bypassing the hub), this test
@@ -80,13 +89,17 @@ const cryptoHelper = require('../helpers/core/cryptoHelper')
 const stakeHelper = require('../helpers/stakeHelper')
 const gasHelper = require('../helpers/gasHelper')
 const vmHelper = require('../helpers/vmHelper')
-const { MultiValidatorHub } = require('../helpers/multiValidatorHubHelper')
+const transactionHelper = require('../helpers/core/transactionHelper')
+const { MultiValidatorHub, loadHubModule } = require('../helpers/multiValidatorHubHelper')
 const { requireFederationEnv, assertCleanValidatorSet } = require('../helpers/federationGuards')
+const { REGTEST_RESPONSE_MIRROR_CONFIG } = require('./support/attest_response_mirror_delivery')
 const {
-    REGTEST_RESPONSE_MIRROR_CONFIG,
-    waitForHubResponseRows,
-    mirrorResponseToIndexer
-} = require('./support/attest_response_mirror_delivery')
+    responseDeliveryEra,
+    expectedWireVersion,
+    assertChainWireAdmission,
+    recordingBroadcastHook,
+    deliverResponse
+} = require('./support/attest_response_delivery')
 
 async function internalSettleStack() {
     // Wait until mempool is empty + tracker is caught up, so subsequent
@@ -102,6 +115,7 @@ let httpServer    = null
 let testUrl       = null
 let contractIndex = null
 let owner         = null
+let publisher     = null   // recordingBroadcastHook over a funded publisher address
 const stakers       = []   // [{addressInfo, pubkey}]
 
 const CONTRACT_CODE = `
@@ -204,6 +218,23 @@ async function prepareContract() {
     contractIndex = deploy.contract.action_index
 }
 
+async function wirePublisher() {
+    // 6) Fund a publisher and wire it as every hub's broadcast hook: a chain-era
+    //    response binds only by the leader's ATTEST v7, and the recording proves
+    //    the publisher stayed out of a mirror-era round.
+    const publisherAddr = await cryptoHelper.getNewFundedAddress(
+        'mvh-publisher', COIN, NETWORK, null, 'legacy', 0, 0.02
+    )
+    await regtestMinerConnector.generateBlocks(2)
+    await internalSettleStack()
+    publisher = recordingBroadcastHook((wirePayload, onBroadcast) =>
+        transactionHelper.createAndSendTransaction(publisherAddr, wirePayload, null, [], null, null, false,
+            { onBroadcast }))
+    // Stand in for a BTC-declaring operator signer, which the hub's production wiring does
+    // not supply at 1.0.2; this test-only hook is not the production publisher route.
+    mvh.setBroadcastHook(publisher.hook)
+}
+
 async function setUpMultiHub(context) {
     // Loud-fail (in CI / the federation phase) or graceful-skip (ad-hoc dev)
     // on missing prerequisites; never silently green.
@@ -214,6 +245,7 @@ async function setUpMultiHub(context) {
     await startHttpServer()
     await startAndStakeHubs()
     await prepareContract()
+    await wirePublisher()
 }
 
 async function tearDownMultiHub() {
@@ -224,28 +256,47 @@ async function tearDownMultiHub() {
     }
 }
 
-async function waitForMultiHubResponse(requestId) {
-    // Hubs need CONFIRMATIONS (default 3) blocks past the request before
-    // they fetch. Mine extras so the round actually fires within polling.
-    await regtestMinerConnector.generateBlocks(6)
-
-    // The hubs poll the indexer, run PBFT and each persist the finalized row.
-    // This federation fixture hand-delivers one hub's row at the same mirror
-    // table seam hub_db_sync owns in production, then mines the binding block.
-    const hubRows = await waitForHubResponseRows({
-        hubs: mvh.hubs,
-        requestId,
+async function waitForMultiHubResponse(request) {
+    // Read the era from the hubs' predicate in this process, where they read the
+    // chain-response pin too. The stack indexer reads its own copy, so a pin set
+    // here must be on the indexer from first boot, or nothing binds.
+    const eraModule = loadHubModule('src/attestation/response_mirror_era.js')
+    const era = responseDeliveryEra(eraModule, NETWORK, request.block_index)
+    console.log('        response delivery era for request block ' + request.block_index + ': ' + era)
+    return deliverResponse({
+        era,
+        requestId: request.request_id,
         network: NETWORK,
+        hubs: mvh.hubs,
+        recorder: publisher,
+        indexerDatabase,
+        mine: (n) => regtestMinerConnector.generateBlocks(n),
         timeoutMs: 180_000
     })
-    await mirrorResponseToIndexer(indexerDatabase, hubRows[0])
-    await regtestMinerConnector.generateBlocks(2)
-    const response = await indexerDatabase.waitForAttestationResponse({
-        requestId:      requestId,
-        responseStatus: 'ok',
-        status:         'valid'
-    }, 180_000)
-    return { hubRows, response }
+}
+
+// The on-chain eras: the leader's broadcast is the wire the indexer bound, at the
+// version its era names, carrying the agreed body and every hub's signature.
+function assertOnChainDelivery(delivered, pubkeys) {
+    const { response, sent, wire } = delivered
+    assert.strictEqual(String(response.tx_hash).toLowerCase(), String(sent.txid).toLowerCase(),
+        'the indexer should bind the leader\'s broadcast transaction')
+    assert.strictEqual(wire.version, expectedWireVersion(delivered.era),
+        delivered.era + '-era response should travel as ATTEST v' + expectedWireVersion(delivered.era))
+    assert.strictEqual(wire.status, 'ok')
+    assert.strictEqual(wire.body, FIXED_BODY, 'the broadcast should carry the agreed payload')
+    if (wire.version === 7) assertChainWireAdmission(wire)
+    const signedBy = new Set(wire.signatures.map((signature) => signature.pubkey.toLowerCase()))
+    for (const pubkey of pubkeys)
+        assert(signedBy.has(pubkey.toLowerCase()), 'broadcast response omitted signer ' + pubkey.slice(0, 16) + '...')
+}
+
+// The mirror era: no chain transaction, no broadcast at all, and every hub holds
+// the finalized row the indexer applied.
+function assertMirrorDelivery(delivered, pubkeys) {
+    assert.strictEqual(delivered.response.tx_hash, null, 'mirror response should have no chain transaction')
+    assert.deepStrictEqual(publisher.broadcasts, [], 'the publisher should stay out of a mirror-era round')
+    assertHubResponseRows(delivered.hubRows, pubkeys)
 }
 
 function assertHubResponseRows(rows, pubkeys) {
@@ -285,12 +336,11 @@ describe('Phase B: multi-hub PBFT for ATTEST v0 (request) (redundancy=3)', funct
         assert.strictEqual(Number(request.redundancy), 3)
         const requestId = request.request_id
 
-        const delivered = await waitForMultiHubResponse(requestId)
+        const delivered = await waitForMultiHubResponse(request)
         const response = delivered.response
-        assert(response, 'mirror response should synthesize a valid ATTEST v1 row')
-        assert.strictEqual(response.tx_hash, null, 'mirror response should have no chain transaction')
-
-        assertHubResponseRows(delivered.hubRows, mvh.getPubkeys())
+        assert(response, 'a valid ok response row should land for the request')
+        if (delivered.era === 'mirror') assertMirrorDelivery(delivered, mvh.getPubkeys())
+        else assertOnChainDelivery(delivered, mvh.getPubkeys())
 
         const sigs = await indexerDatabase.getAttestationValidatorSignatures(response.action_index)
         assert(sigs.length >= 3, 'expected ≥3 verified validator signatures, got ' + sigs.length)

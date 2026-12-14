@@ -1,0 +1,203 @@
+'use strict'
+
+/*********************************************************************
+ *
+ * Copyright © 2025-2026 Dankest, LLC
+ * Based on XChain Platform by Dankest, LLC - https://dankest.llc
+ *
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ *
+ ********************************************************************/
+
+const requireRow = require('../../helpers/requireRow')
+const {
+    waitForHubResponseRows,
+    mirrorResponseToIndexer
+} = require('./attest_response_mirror_delivery')
+
+// Blocks mined past the request so every hub clears its confirmation depth before it fetches.
+const CONFIRMATION_BLOCKS = 6
+// Blocks mined after delivery: they bind the on-chain response, or carry the indexer past
+// the mirrored row's effective time.
+const BIND_BLOCKS = 2
+
+function delay(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+// Name the route a request's response takes ('chain' v7, 'mirror' table, 'legacy' v1), asked
+// of the hubs' own response_mirror_era.js so the drill cannot disagree with them. A hub that
+// predates the chain-response gate has no isChainEraRequest and never answers 'chain'.
+function responseDeliveryEra(eraModule, network, requestBlock) {
+    // Number(null) and Number('') are 0, a real height, so an absent block is refused first.
+    const block = (requestBlock === null || requestBlock === undefined || requestBlock === '')
+        ? NaN : Number(requestBlock)
+    if (!Number.isSafeInteger(block) || block < 0)
+        throw new Error('responseDeliveryEra: request block must be a non-negative integer, got ' +
+            JSON.stringify(requestBlock))
+    if (typeof eraModule.isChainEraRequest === 'function' && eraModule.isChainEraRequest(network, block))
+        return 'chain'
+    return eraModule.isMirrorEraRequest(network, block) ? 'mirror' : 'legacy'
+}
+
+// The ATTEST wire version an on-chain era publishes; the mirror era publishes none.
+function expectedWireVersion(era) {
+    if (era === 'chain') return 7
+    if (era === 'legacy') return 1
+    return null
+}
+
+// Record each wire the hubs' publisher hook sends; only the leader or a failover follower calls
+// it. `send(wire, onBroadcast)` reports the txid once the transaction is on the network, so a
+// confirmation wait that throws afterwards still leaves the bound transaction recorded.
+function recordingBroadcastHook(send) {
+    const broadcasts = []
+    async function hook(wire) {
+        let entry = null
+        const onBroadcast = (txid) => {
+            entry = { wire: String(wire), txid }
+            broadcasts.push(entry)
+        }
+        const txid = await send(wire, onBroadcast)
+        if (entry) entry.txid = txid
+        else broadcasts.push({ wire: String(wire), txid })
+        return { txid }
+    }
+    return { hook, broadcasts }
+}
+
+// An ATTEST v1 or v7 response wire split the way the indexer reads it: v7 carries the
+// signed effective time and admission map between meta and the signature count.
+function parseResponseWire(wire) {
+    const parts = String(wire).split('|')
+    if (parts[0] !== 'ATTEST' || (parts[1] !== '1' && parts[1] !== '7'))
+        throw new Error('parseResponseWire: not an ATTEST v1 or v7 response: ' + String(wire).slice(0, 24))
+    const parsed = {
+        version: Number(parts[1]),
+        requestId: parts[2],
+        providerId: parts[3],
+        body: Buffer.from(parts[4], 'base64').toString('utf8'),
+        status: parts[5],
+        meta: parts[6]
+    }
+    let at = 7
+    if (parsed.version === 7) {
+        parsed.effectiveTime = parts[7]
+        parsed.admitBlocks = parts[8]
+        at = 9
+    }
+    const count = Number(parts[at])
+    if (!Number.isInteger(count) || count < 1 || parts.length !== at + 1 + 2 * count)
+        throw new Error('parseResponseWire: signature count ' + parts[at] + ' does not match ' +
+            (parts.length - at - 1) + ' trailing fields')
+    parsed.signatures = []
+    for (let k = 0; k < count; k++)
+        parsed.signatures.push({ pubkey: parts[at + 1 + 2 * k], sig: parts[at + 2 + 2 * k] })
+    return parsed
+}
+
+// A v7 wire must carry a canonical effective time and a non-empty admission map, checked on
+// the broadcast itself so the drill does not lean only on the indexer's valid verdict.
+function assertChainWireAdmission(wire) {
+    if (!/^(0|[1-9][0-9]*)$/.test(String(wire.effectiveTime)))
+        throw new Error('ATTEST v7 effective time is not a canonical integer: ' +
+            JSON.stringify(wire.effectiveTime))
+    const entries = typeof wire.admitBlocks === 'string' && wire.admitBlocks !== ''
+        ? wire.admitBlocks.split(',') : []
+    if (entries.length === 0)
+        throw new Error('ATTEST v7 carries an empty admission map')
+    for (const entry of entries)
+        if (!/^[A-Z0-9]{1,10}:(0|[1-9][0-9]*)$/.test(entry))
+            throw new Error('ATTEST v7 admission map entry is not COIN:height: ' + JSON.stringify(entry))
+    return wire
+}
+
+// The first recorded broadcast answering `requestId`, or null.
+function broadcastFor(broadcasts, requestId) {
+    return broadcasts.find((entry) => entry.wire.split('|')[2] === requestId) || null
+}
+
+// Wait until the recorder holds this request's response broadcast. A timeout names the
+// missing send, so a leader that never broadcast reads apart from an indexer that never bound.
+async function waitForResponseBroadcast(options) {
+    const requestId = String(options.requestId || '').toLowerCase()
+    const timeoutMs = options.timeoutMs || 180000
+    const pollMs = options.pollMs || 1000
+    const now = options.now || Date.now
+    const sleep = options.sleep || delay
+    const broadcasts = options.recorder.broadcasts
+    const deadline = now() + timeoutMs
+
+    do {
+        const sent = broadcastFor(broadcasts, requestId)
+        if (sent) return sent
+        if (now() >= deadline) break
+        await sleep(pollMs)
+    } while (now() < deadline)
+
+    throw new Error('timed out waiting for the response broadcast for request ' + requestId +
+        ' (' + broadcasts.length + ' broadcast(s) recorded)')
+}
+
+// The mirror route: every hub holds the finalized row and one copy enters the indexer at the
+// table seam hub_db_sync owns in production.
+async function deliverThroughMirror(options, timeoutMs) {
+    const hubRows = await waitForHubResponseRows({
+        hubs: options.hubs,
+        requestId: options.requestId,
+        network: options.network,
+        timeoutMs,
+        pollMs: options.pollMs,
+        now: options.now,
+        sleep: options.sleep
+    })
+    await mirrorResponseToIndexer(options.indexerDatabase, hubRows[0])
+    return { era: 'mirror', hubRows }
+}
+
+// The on-chain route: the leader's publisher broadcasts the signed wire and the next blocks
+// bind it. No hub holds a mirror row for such a request, so none is waited on.
+async function deliverOnChain(options, timeoutMs) {
+    const sent = await waitForResponseBroadcast({
+        recorder: options.recorder,
+        requestId: options.requestId,
+        timeoutMs,
+        pollMs: options.pollMs,
+        now: options.now,
+        sleep: options.sleep
+    })
+    return { era: options.era, sent, wire: parseResponseWire(sent.wire) }
+}
+
+// Drive a pending request's finalized response to the indexer by the route its era names,
+// then wait for the valid ok response row the callback hangs off.
+async function deliverResponse(options) {
+    const timeoutMs = options.timeoutMs || 180000
+    if (['chain', 'mirror', 'legacy'].indexOf(options.era) === -1)
+        throw new Error('deliverResponse: unknown era ' + JSON.stringify(options.era))
+    await options.mine(CONFIRMATION_BLOCKS)
+    const delivered = options.era === 'mirror'
+        ? await deliverThroughMirror(options, timeoutMs)
+        : await deliverOnChain(options, timeoutMs)
+    await options.mine(BIND_BLOCKS)
+    // The era is named in the failure because a hub and an indexer that read different
+    // chain-response heights deliver by one route and wait on the other.
+    delivered.response = requireRow(await options.indexerDatabase.waitForAttestationResponse({
+        requestId: options.requestId,
+        responseStatus: 'ok',
+        status: 'valid'
+    }, timeoutMs), 'the ' + options.era + '-era ok response for request ' + options.requestId)
+    return delivered
+}
+
+module.exports = {
+    CONFIRMATION_BLOCKS,
+    BIND_BLOCKS,
+    responseDeliveryEra,
+    expectedWireVersion,
+    recordingBroadcastHook,
+    parseResponseWire,
+    assertChainWireAdmission,
+    waitForResponseBroadcast,
+    deliverResponse
+}
