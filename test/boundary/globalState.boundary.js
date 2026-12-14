@@ -149,8 +149,8 @@ describe('Boundary: Global State & Service Discovery', function () {
 
     describe('CryptoNetworks.getFirstBlock', function () {
 
-        it('returns 950000 for bitcoin-mainnet', function () {
-            assert.strictEqual(CryptoNetworks.getFirstBlock('bitcoin-mainnet'), 950000)
+        it('returns 980200 for bitcoin-mainnet', function () {
+            assert.strictEqual(CryptoNetworks.getFirstBlock('bitcoin-mainnet'), 980200)
         })
 
         // Repinned by the 2026-08-24 pre-announcement testnet re-genesis, which
