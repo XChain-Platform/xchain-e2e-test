@@ -453,7 +453,8 @@ function main() {
         process.stdout.write(serialize(pin));
         return;
     }
-    let failed = 0;
+    let unmapped = 0;
+    let failing = 0;
     for (const name of Object.keys(measured.scripts)) {
         const result = measured.scripts[name];
         if (result.notRun) {
@@ -462,7 +463,8 @@ function main() {
         }
         if (result.error) {
             console.log(`${name.padEnd(32)} ERROR: ${result.error}`);
-            failed += 1;
+            if (result.titleCount > 0) failing += 1;
+            else unmapped += 1;
             continue;
         }
         console.log(`${name.padEnd(32)} ${String(result.fileCount).padStart(4)} files  `
@@ -470,7 +472,10 @@ function main() {
     }
     if (options.out) console.log(`\nwritten to ${path.relative(REPO_ROOT, options.out)}`);
     if (options.timings) console.log(`timings written to ${path.relative(REPO_ROOT, options.timings)}`);
-    if (failed) process.exitCode = 1;
+    // Exit 1 means a script produced no titles at all. Exit 3 means every script
+    // was mapped but at least one Mocha run failed; its error is recorded in the pin.
+    if (unmapped) process.exitCode = 1;
+    else if (failing) process.exitCode = 3;
 }
 
 if (require.main === module) main();
