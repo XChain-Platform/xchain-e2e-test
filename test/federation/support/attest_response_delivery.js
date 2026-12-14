@@ -12,7 +12,8 @@
 const requireRow = require('../../helpers/requireRow')
 const {
     waitForHubResponseRows,
-    mirrorResponseToIndexer
+    mirrorResponseToIndexer,
+    mineUntilRowBindable
 } = require('./attest_response_mirror_delivery')
 
 // Blocks mined past the request so every hub clears its confirmation depth before it fetches.
@@ -20,6 +21,8 @@ const CONFIRMATION_BLOCKS = 6
 // Blocks mined after delivery: they bind the on-chain response, or carry the indexer past
 // the mirrored row's effective time.
 const BIND_BLOCKS = 2
+// The least a response wait is given once the mining that precedes it has used the budget.
+const MIN_BIND_WAIT_MS = 15_000
 
 function delay(ms) {
     return new Promise((resolve) => setTimeout(resolve, ms))
@@ -179,14 +182,36 @@ async function deliverResponse(options) {
     const delivered = options.era === 'mirror'
         ? await deliverThroughMirror(options, timeoutMs)
         : await deliverOnChain(options, timeoutMs)
-    await options.mine(BIND_BLOCKS)
+    const now = options.now || Date.now
+    const bindStartedAt = now()
+    if (options.era === 'mirror') {
+        // The indexer binds a mirrored row at the first block whose block_time is at or past
+        // its effective_time, and nothing mines during the wait below, so a fixed block count
+        // can leave the row one second out of reach. Mine until the tip reaches it.
+        await mineUntilRowBindable({
+            indexerDatabase: options.indexerDatabase,
+            effectiveTime: delivered.hubRows[0].effective_time,
+            minBlocks: BIND_BLOCKS,
+            timeoutMs,
+            mineBlocks: options.mine,
+            pollMs: options.pollMs,
+            now: options.now,
+            sleep: options.sleep
+        })
+    } else {
+        await options.mine(BIND_BLOCKS)
+    }
+    // Mining and the wait share one budget, so a slow bind cannot double the leg's allowance.
+    const waitMs = options.era === 'mirror'
+        ? Math.max(timeoutMs - (now() - bindStartedAt), MIN_BIND_WAIT_MS)
+        : timeoutMs
     // The era is named in the failure because a hub and an indexer that read different
     // chain-response heights deliver by one route and wait on the other.
     delivered.response = requireRow(await options.indexerDatabase.waitForAttestationResponse({
         requestId: options.requestId,
         responseStatus: 'ok',
         status: 'valid'
-    }, timeoutMs), 'the ' + options.era + '-era ok response for request ' + options.requestId)
+    }, waitMs), 'the ' + options.era + '-era ok response for request ' + options.requestId)
     return delivered
 }
 

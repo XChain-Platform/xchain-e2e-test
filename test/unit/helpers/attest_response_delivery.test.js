@@ -10,6 +10,8 @@
  ********************************************************************/
 
 const assert = require('assert')
+const fs = require('fs')
+const path = require('path')
 
 const {
     CONFIRMATION_BLOCKS,
@@ -197,22 +199,95 @@ describe('attest response delivery', function () {
         assert.deepStrictEqual(venue.waits, [{ requestId: RID.toUpperCase(), responseStatus: 'ok', status: 'valid' }])
     })
 
-    it('still delivers a mirror-era response through every hub row and the table seam', async function () {
-        const inserted = []
-        const row = { request_id: RID, status: 'ok' }
-        const delivered = await deliverResponse({
-            era: 'mirror', requestId: RID, network: 'regtest', timeoutMs: 50, pollMs: 1, now: clock(),
-            sleep: async () => {},
+    // A mirror-era mesh: every hub holds the finalized row, and the indexer's newest block moves one
+    // second per mined block, as the live regtest chain does.
+    function mirrorEraVenue(effectiveTime, step) {
+        const state = { index: 10, time: 1000, mined: [], inserted: [], waits: [] }
+        const row = { request_id: RID, status: 'ok', effective_time: effectiveTime }
+        return {
+            state,
             hubs: [0, 1, 2].map(() => ({ db: { doQuery: async () => [row] } })),
-            mine: async () => {},
+            mine: async (n) => {
+                state.mined.push(n)
+                state.index += n
+                state.time += n * (step === undefined ? 1 : step)
+            },
             indexerDatabase: {
                 getConnection: async () => ({
-                    query: async (sql, params) => { inserted.push(params); return {} },
+                    query: async (sql, params) => {
+                        if (/FROM blocks/.test(sql)) return [{ block_index: state.index, block_time: state.time }]
+                        state.inserted.push(params)
+                        return {}
+                    },
                     release: async () => {}
                 }),
-                waitForAttestationResponse: async () => ({ request_id: RID, tx_hash: null })
+                waitForAttestationResponse: async (params, waitMs) => {
+                    state.waits.push(waitMs)
+                    return { request_id: RID, tx_hash: null }
+                }
             }
-        })
+        }
+    }
+
+    function mirrorOptions(venue, extra) {
+        return Object.assign({
+            era: 'mirror', requestId: RID, network: 'regtest', timeoutMs: 60000, pollMs: 1, now: clock(),
+            sleep: async () => {}
+        }, venue, extra)
+    }
+
+    it('mines on until the indexer tip reaches the mirrored row, one block at a time', async function () {
+        // Six confirmation blocks and two bind blocks leave the tip at 1008, one second short of
+        // the row; a fixed [6, 2] shape never binds it.
+        const venue = mirrorEraVenue(1009)
+        const delivered = await deliverResponse(mirrorOptions(venue))
+        assert.deepStrictEqual(venue.state.mined, [CONFIRMATION_BLOCKS, 1, 1, 1])
+        assert.ok(venue.state.time >= 1009)
+        assert.strictEqual(delivered.response.tx_hash, null)
+    })
+
+    it('mines only the bind blocks when the tip is already past the mirrored row', async function () {
+        const venue = mirrorEraVenue(900)
+        await deliverResponse(mirrorOptions(venue))
+        assert.deepStrictEqual(venue.state.mined, [CONFIRMATION_BLOCKS].concat(new Array(BIND_BLOCKS).fill(1)))
+    })
+
+    it('gives the response wait what is left of the budget after the mining', async function () {
+        const venue = mirrorEraVenue(1009)
+        await deliverResponse(mirrorOptions(venue, { timeoutMs: 180000 }))
+        assert.strictEqual(venue.state.waits.length, 1)
+        assert.ok(venue.state.waits[0] < 180000, 'the wait must not get the whole budget again: ' + venue.state.waits[0])
+        assert.ok(venue.state.waits[0] > 15000, String(venue.state.waits[0]))
+    })
+
+    it('never gives the response wait less than 15 seconds', async function () {
+        const venue = mirrorEraVenue(1009)
+        let tick = 0
+        await deliverResponse(mirrorOptions(venue, { timeoutMs: 20000, now: () => (tick += 2000) }))
+        assert.deepStrictEqual(venue.state.waits, [15000])
+    })
+
+    it('fails naming the row time when the chain never reaches the mirrored row', async function () {
+        const venue = mirrorEraVenue(5000, 0)
+        await assert.rejects(deliverResponse(mirrorOptions(venue)), /effective_time 5000 not reached after \d+ blocks/)
+        assert.deepStrictEqual(venue.state.waits, [])
+    })
+
+    it('keeps the mirror route mining toward the row rather than a fixed block count', function () {
+        const source = fs.readFileSync(
+            path.join(__dirname, '..', '..', 'federation', 'support', 'attest_response_delivery.js'), 'utf8'
+        )
+        const mirrorBranch = source.slice(source.indexOf("options.era === 'mirror'", source.indexOf('async function deliverResponse')))
+        const beforeElse = mirrorBranch.slice(0, mirrorBranch.indexOf('} else {'))
+        assert.match(beforeElse, /mineUntilRowBindable\(/)
+        assert.match(beforeElse, /effectiveTime: delivered\.hubRows\[0\]\.effective_time/)
+        assert.ok(!/options\.mine\(BIND_BLOCKS\)/.test(beforeElse), 'a fixed bind count leaves a row one second ahead unbound')
+    })
+
+    it('still delivers a mirror-era response through every hub row and the table seam', async function () {
+        const venue = mirrorEraVenue(900)
+        const delivered = await deliverResponse(mirrorOptions(venue))
+        const inserted = venue.state.inserted
         assert.strictEqual(delivered.hubRows.length, 3)
         assert.strictEqual(inserted.length, 1)
         assert.strictEqual(delivered.response.tx_hash, null)
