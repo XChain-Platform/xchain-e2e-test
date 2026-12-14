@@ -1050,6 +1050,7 @@ describe('attestMirrorVenue: reusable chain databases', function () {
         venue['_conn'] = {
             query: async (sql) => {
                 if (sql.startsWith('CREATE DATABASE')) return []
+                if (sql.includes('.events WHERE code IN')) return []
                 if (sql.includes('information_schema.TABLES')) return [{ c: 1 }]
                 if (sql.includes('MAX(block_index)')) return [{ hi: 73 }]
                 if (sql.includes('COUNT(*)')) return [{ n: 19 }]
@@ -1093,6 +1094,7 @@ describe('attestMirrorVenue: reusable chain databases', function () {
         venue['_conn'] = {
             query: async (sql, params) => {
                 if (sql.startsWith('CREATE DATABASE')) return []
+                if (sql.includes('.events WHERE code IN')) return []
                 if (sql.includes('information_schema.TABLES'))
                     return [{ c: params[1] === 'venue_seed_complete' ? 0 : 1 }]
                 throw new Error('unexpected venue query: ' + sql)
@@ -1239,6 +1241,211 @@ describe('attestMirrorVenue: reusable chain databases', function () {
         assert.strictEqual(sql[sql.length - 1], 'SET SESSION UNIQUE_CHECKS = 1')
         assert.ok(ended)
         assert.match(logs.join('\n'), /copied indexer 3.*2 table\(s\), 10 row\(s\)/)
+    })
+
+    describe('the consensus gate boot record a copied chain database inherits', function () {
+        const path = require('path')
+        const { CHAIN_RESPONSE_ENV } = require('../../helpers/attestMirrorVenue')
+        const { planGateRowRewrite } = require('../../helpers/attest_mirror_venue/gate_boot_record')
+        const LEVER_ENV = 'XC_MIRROR_ADMISSION_ACTIVATION'
+        const KEY = 'attest_chain_response_activation.ATTEST_CHAIN_RESPONSE_ACTIVATION'
+        const TIP = 243
+        // The indexer tree a default venue spawns, so the guard below is the one that boots.
+        const src = path.join(new AttestMirrorVenue({ label: 'gate', hubDb: DB }).repoRoot, 'xchain-indexer', 'src')
+        const startup = require(path.join(src, 'db', 'database', 'startup_assertions.js'))
+        const { gateHeightMap } = require(path.join(src, 'consensus', 'retroactive', 'gate_heights.js'))
+        const gateRegistry = require(path.join(src, 'consensus', 'gate_registry.js'))
+        const { canonical } = require(path.join(src, 'consensus_rules_digest.js'))
+        let savedGateEnv
+
+        beforeEach(() => {
+            savedGateEnv = [CHAIN_RESPONSE_ENV, LEVER_ENV].map((k) => [k, process.env[k]])
+            console.log = () => {}
+        })
+
+        afterEach(() => {
+            for (const [k, v] of savedGateEnv) {
+                if (v === undefined) delete process.env[k]
+                else process.env[k] = v
+            }
+        })
+
+        // The regtest gate map the indexer resolves under `env`, through its own registry.
+        function gateMap(env) {
+            for (const k of [CHAIN_RESPONSE_ENV, LEVER_ENV]) {
+                if (env[k] === undefined) delete process.env[k]
+                else process.env[k] = env[k]
+            }
+            return gateHeightMap(gateRegistry, 'regtest', 'BTC')
+        }
+
+        // An in-memory `events` table answering the indexer's record statements and the venue's.
+        function eventsTable() {
+            const t = { rows: [], sql: [], nextId: 1 }
+            const pick = (codes, hash) => t.rows.filter((r) => codes.includes(r.code) &&
+                (hash === undefined || r.witness_hash === hash))
+            t.conn = {
+                release: async () => {},
+                query: async (sql, p) => {
+                    t.sql.push(sql)
+                    if (/^(START TRANSACTION|COMMIT|ROLLBACK)$/.test(sql)) return []
+                    if (sql.startsWith('SELECT code, data, witness_hash FROM')) return pick(p).map((r) => Object.assign({}, r))
+                    if (sql.includes("code = 'CONSENSUS_GATE_BOOT' ORDER BY id DESC LIMIT 1"))
+                        return pick(['CONSENSUS_GATE_BOOT']).slice(-1)
+                    if (sql.includes("code = 'CONSENSUS_GATE_HEIGHT' AND witness_hash = ?"))
+                        return pick(['CONSENSUS_GATE_HEIGHT'], p[0])
+                    if (sql.startsWith('UPDATE') && sql.includes('SET data = ?')) {
+                        const hit = pick([p[1]], p[2]).filter((r) => r.data === p[3])
+                        for (const r of hit) r.data = p[0]
+                        return { affectedRows: hit.length }
+                    }
+                    if (sql.startsWith('UPDATE') && sql.includes('SET witness_hash = ?')) {
+                        const hit = pick([p[1], p[2]], p[3])
+                        for (const r of hit) r.witness_hash = p[0]
+                        return { affectedRows: hit.length }
+                    }
+                    if (sql.startsWith('DELETE FROM events WHERE code IN')) {
+                        t.rows = t.rows.filter((r) => !/^CONSENSUS_GATE_(HEIGHT|BOOT)$/.test(r.code))
+                        return { affectedRows: 0 }
+                    }
+                    if (sql.startsWith('INSERT INTO events')) {
+                        const code = sql.includes("'CONSENSUS_GATE_BOOT'") ? 'CONSENSUS_GATE_BOOT' : 'CONSENSUS_GATE_HEIGHT'
+                        t.rows.push({ id: t.nextId++, code, data: p[0], witness_hash: p[1] })
+                        return { affectedRows: 1 }
+                    }
+                    throw new Error('unexpected events query: ' + sql)
+                }
+            }
+            return t
+        }
+
+        // One indexer boot against `table`: the indexer's own record, witness and move guard.
+        function boot(table, map) {
+            return startup.recordConsensusGateBoot.call({ getConnection: async () => table.conn, transactionConnection: null },
+                map, TIP)
+        }
+
+        // A venue chain database holding the standing node's record, made by the standing node's boot.
+        async function copiedStandingDb() {
+            const table = eventsTable()
+            await boot(table, gateMap({}))
+            table.sql = []
+            return table
+        }
+
+        function venueOn(table, opts) {
+            const venue = new AttestMirrorVenue(Object.assign({ label: 'gate', hubDb: DB }, opts || {}))
+            venue['_conn'] = table.conn
+            return venue
+        }
+
+        const ix = (i) => ({ index: i, indexerDbName: 'XChain_AM_MVH_gate_Ixr' + i })
+
+        it('re-records the chain-response row so the original refusal (0 -> 9999999999 at tip 243) now boots', async () => {
+            const venueMap = gateMap({ [CHAIN_RESPONSE_ENV]: '9999999999' })
+            const before = await copiedStandingDb()
+            await assert.rejects(boot(before, venueMap), (e) => e.message.startsWith(
+                'consensus gate height moved at or below applied tip 243: ' + KEY + ' (0 -> 9999999999). ') ||
+                assert.fail('not the live refusal: ' + e.message))
+
+            const table = await copiedStandingDb()
+            const standing = table.rows.map((r) => Object.assign({}, r))
+            await venueOn(table)['_rerecordChainResponseGate'](ix(0))
+            const changed = table.rows.filter((r, i) => r.data !== standing[i].data)
+            assert.deepStrictEqual(changed.map((r) => r.data), [JSON.stringify([KEY, 9999999999])])
+            assert.ok(table.rows.every((r) => r.witness_hash !== standing[0].witness_hash), 'one new batch witness')
+            assert.strictEqual(new Set(table.rows.map((r) => r.witness_hash)).size, 1)
+            await boot(table, venueMap)
+        })
+
+        it('writes a batch witness the indexer\'s own record decoder accepts, and a tampered row still fails it', async () => {
+            const table = await copiedStandingDb()
+            await venueOn(table)['_rerecordChainResponseGate'](ix(0))
+            const tampered = eventsTable()
+            tampered.rows = table.rows.map((r) => Object.assign({}, r))
+            const row = tampered.rows.find((r) => r.code === 'CONSENSUS_GATE_HEIGHT' && !r.data.includes(KEY))
+            row.data = JSON.stringify([JSON.parse(row.data)[0], 1])
+            await assert.rejects(boot(tampered, gateMap({ [CHAIN_RESPONSE_ENV]: '9999999999' })), /failed its batch witness/)
+            // The rewritten record decodes, and its height is the one a later boot is checked against.
+            await assert.rejects(boot(table, gateMap({})), (e) =>
+                e.message.includes('applied tip 243: ' + KEY + ' (9999999999 -> 0). ') || assert.fail(e.message))
+        })
+
+        for (const lever of ['243', '200']) {
+            it('still refuses a barrier lever armed at ' + lever + ', at or below the copied tip, on the other copied gates', async () => {
+                const table = await copiedStandingDb()
+                const venue = venueOn(table, { indexerEnv: { 0: { [LEVER_ENV]: lever } } })
+                await venue['_rerecordChainResponseGate'](ix(0))
+                const venueMap = gateMap({ [CHAIN_RESPONSE_ENV]: '9999999999', [LEVER_ENV]: lever })
+                await assert.rejects(boot(table, venueMap), (e) => {
+                    assert.match(e.message, /^consensus gate height moved at or below applied tip 243: /)
+                    assert.match(e.message, /mirror_admission_activation\.MIRROR_ADMISSION_ACTIVATION \(null -> /)
+                    assert.match(e.message, /ANCHOR_ATTEST_BARRIER_ACTIVATION/)
+                    assert.ok(!e.message.includes(KEY), 'the chain-response row was re-recorded: ' + e.message)
+                    return true
+                })
+            })
+        }
+
+        it('serves a barrier lever armed above the copied tip', async () => {
+            const table = await copiedStandingDb()
+            await venueOn(table, { indexerEnv: { 0: { [LEVER_ENV]: '244' } } })['_rerecordChainResponseGate'](ix(0))
+            await boot(table, gateMap({ [CHAIN_RESPONSE_ENV]: '9999999999', [LEVER_ENV]: '244' }))
+        })
+
+        it('leaves a venue indexer\'s own record untouched, so a reuse is a no-op', async () => {
+            const table = eventsTable()
+            await boot(table, gateMap({ [CHAIN_RESPONSE_ENV]: '9999999999' }))
+            const own = JSON.stringify(table.rows)
+            table.sql = []
+            await venueOn(table)['_rerecordChainResponseGate'](ix(0))
+            assert.strictEqual(JSON.stringify(table.rows), own)
+            assert.strictEqual(table.sql.length, 1)
+            assert.match(table.sql[0], /^SELECT code, data, witness_hash FROM `XChain_AM_MVH_gate_Ixr0`\.events WHERE code IN \(\?, \?\) ORDER BY id$/)
+        })
+
+        it('reads the height from the final spawn env: a per-index overlay wins, and null sends nothing', async () => {
+            const table = await copiedStandingDb()
+            const venue = venueOn(table, { indexerEnv: { 1: { [CHAIN_RESPONSE_ENV]: '500' } } })
+            assert.strictEqual(venue['_indexerExtraEnv'](1)[CHAIN_RESPONSE_ENV], '500')
+            await venue['_rerecordChainResponseGate'](ix(1))
+            assert.ok(table.rows.some((r) => r.data === JSON.stringify([KEY, 500])))
+            await boot(table, gateMap({ [CHAIN_RESPONSE_ENV]: '500' }))
+
+            const committed = await copiedStandingDb()
+            await venueOn(committed, { chainResponseActivation: null })['_rerecordChainResponseGate'](ix(0))
+            const inert = await copiedStandingDb()
+            await venueOn(inert, { chainResponseActivation: null, indexerEnv: { 0: { [CHAIN_RESPONSE_ENV]: 'off' } } })[
+                '_rerecordChainResponseGate'](ix(0))
+            assert.deepStrictEqual([committed.sql, inert.sql], [[], []])
+        })
+
+        it('leaves a record that fails its own witness, or lacks the key, as found', () => {
+            const rows = [
+                { code: 'CONSENSUS_GATE_HEIGHT', data: JSON.stringify([KEY, 0]), witness_hash: 'a'.repeat(64) },
+                { code: 'CONSENSUS_GATE_BOOT', data: JSON.stringify({ applied_tip: TIP, count: 1 }), witness_hash: 'a'.repeat(64) }
+            ]
+            assert.strictEqual(planGateRowRewrite(rows, KEY, 9999999999, canonical), null)
+            assert.strictEqual(planGateRowRewrite([], KEY, 9999999999, canonical), null)
+            assert.strictEqual(planGateRowRewrite(rows, 'other.KEY', 9999999999, canonical), null)
+        })
+
+        it('re-records after a seed, a template copy and a reuse, and never on a replay venue', async () => {
+            const paths = { seed: { reuse: false }, copy: { reuse: false, template: 'XChain_AM_MVH_gate_Ixr0' }, reuse: { reuse: true } }
+            for (const [name, o] of Object.entries(paths)) {
+                const order = []
+                const venue = venueOn({ conn: { query: async () => [] } })
+                venue['_reuseChainDbIfMatching'] = async () => { order.push('reuse'); return o.reuse }
+                venue['_seedChainDbFromStanding'] = async () => { order.push('seed') }
+                venue['_copyChainDbWithinVenue'] = async () => { order.push('copy') }
+                venue['_rerecordChainResponseGate'] = async () => { order.push('rerecord') }
+                await venue['_cloneChainDbFromStanding'](ix(1), o.template)
+                assert.deepStrictEqual(order, name === 'reuse' ? ['reuse', 'rerecord'] : ['reuse', name, 'rerecord'], name)
+            }
+            const replay = venueOn({ conn: { query: async () => [] } }, { replayChain: true })
+            replay['_rerecordChainResponseGate'] = async () => { throw new Error('a replay ledger is its own record') }
+            await replay['_cloneChainDbFromStanding'](ix(0))
+        })
     })
 
     it('refuses an unsafe template name before connecting', async () => {

@@ -2830,7 +2830,7 @@
       "d14560fe91132d42a32a62b5c5303a1e1601d742fc255ce44cbf0853ce34162f",
       "f23c8a01703498a6985232db77b3d7a9481d328d178a0f885d5a7f1c18024dd6"
     ],
-    "9dc47ea7a22babd2": [
+    "2ff63146b9dd0deb": [
       "1995818214386b0e00b4c5e83c5b2928e5b1c724574eec6f921d1c9fb5e057f7",
       "15d24f4ea86aec7d98c7515c9e71a88f31994c3e4003141245dbdbf8261b1fde",
       "2492833632a120bbb0ee88d4f11d425b7f324ec9f26f5d8e80d151be9d92e935",
@@ -2885,6 +2885,15 @@
       "97d000e24f4bcc51e218dfecff10c7334f124e7bb96f779a123b611a71c93330",
       "637380aa7d0f90cc8599ffeb6bed18b501c6573d2ae5808e1c497a635ba3d01b",
       "3d4dc46b9e1d9a44d511255e9c9805f8ce2fa7e6b5f5836bf3127658255bf444",
+      "64333ec99f42235a26235f67bb36f7352817a52041070a95dadce0d08601f589",
+      "02cf2a9766e93165249b3cb47fc71832df01685fb63e389e318e0a891fbe146d",
+      "c878dd8c013ee4d842ae592d419bca14a23d469cb606604cd31f2af328fee330",
+      "d57a988febb3aa5b70e782681d8cfb24f9ccaf6566ee690703c793c934ad7629",
+      "34ae01c9815c67913f8612319b3204961e6b5577f25bfb7272c8e5f492534453",
+      "018ff50aa63ec2f386ec734de5221c9b4740df44888dad39f40d36566d4e7841",
+      "f5260c160092ea0dae6b6cb625a099325e262821b1f354bbdfbe5c2ae150cb51",
+      "5edea52f7064a963bc4557b35173f889b330840880b3538ed8c6439aee7841bb",
+      "5cd82af1a2b67e3a1021d20812e6625be296e8c38b2e98de983990e19872b497",
       "599d2043abf65f197a88d86e2b86e8dd46d963b3cfe5c7a7f34c05772b046406",
       "13f0ac010800331b5991ccbc9cfd44a3b8f9a0f28abe25fd548540287273a6bd",
       "58cccbd70f453116758d7c1f606dd493e11679c5d63f2eba4f735dee8236c851",
@@ -5210,7 +5219,7 @@
     },
     "test:unit": {
       "fileCount": 320,
-      "titleCount": 3547,
+      "titleCount": 3556,
       "files": {
         "test/unit/actions/attestation_cap_suites_drift.test.js": "fe19207fdccb77f4",
         "test/unit/actions/batch_issuance_fee_fixture_lazy_helpers.test.js": "1409486175df4564",
@@ -5261,7 +5270,7 @@
         "test/unit/helpers/anchor_fold/run_driver_report.test.js": "1811aca00a51cc77",
         "test/unit/helpers/anchor_fold/seed_unarmed_anchors.test.js": "1ef44e29205e3a00",
         "test/unit/helpers/anchor_fold/select_v3_broadcast.test.js": "c50f2c22505a439a",
-        "test/unit/helpers/attestMirrorVenue.test.js": "9dc47ea7a22babd2",
+        "test/unit/helpers/attestMirrorVenue.test.js": "2ff63146b9dd0deb",
         "test/unit/helpers/attestMirrorVenue_chain_only.test.js": "80f07a7442ca5936",
         "test/unit/helpers/attest_response_mirror_delivery.test.js": "8bce899c82d33da8",
         "test/unit/helpers/attestationVenueGuard.test.js": "166aa79083232e28",
