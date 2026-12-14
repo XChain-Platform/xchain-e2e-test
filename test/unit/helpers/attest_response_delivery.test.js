@@ -293,6 +293,69 @@ describe('attest response delivery', function () {
         assert.strictEqual(delivered.response.tx_hash, null)
     })
 
+    // A wall clock in milliseconds that moves only when the code under test sleeps.
+    function sleepingClock(startMs) {
+        const state = { ms: startMs }
+        return { state, now: () => state.ms, sleep: async (ms) => { state.ms += ms } }
+    }
+
+    // A mirror-era mesh on a regtest chain that stamps each block with the wall second it is
+    // mined in, so blocks mined in one second share a time, as the live bind blocks did. The row's
+    // effective time is the leader's proposal second plus the forward margin, ahead of that clock.
+    function wallClockMirrorVenue(effectiveTime, time) {
+        const state = { index: 140, time: Math.floor(time.now() / 1000) - 10, mined: [], tipAtWait: null }
+        const row = { request_id: RID, status: 'ok', effective_time: effectiveTime }
+        return {
+            state,
+            now: time.now,
+            sleep: time.sleep,
+            hubs: [0, 1, 2].map(() => ({ db: { doQuery: async () => [row] } })),
+            mine: async (n) => {
+                state.mined.push(n)
+                state.index += n
+                state.time = Math.floor(time.now() / 1000)
+            },
+            indexerDatabase: {
+                getConnection: async () => ({
+                    query: async (sql) => (/FROM blocks/.test(sql)
+                        ? [{ block_index: state.index, block_time: state.time }] : {}),
+                    release: async () => {}
+                }),
+                waitForAttestationResponse: async () => {
+                    state.tipAtWait = state.time
+                    return { request_id: RID, tx_hash: null }
+                }
+            }
+        }
+    }
+
+    // The drill passes no pollMs, so these run at the route's own pacing.
+    function wallClockOptions(venue) {
+        return Object.assign({ era: 'mirror', requestId: RID, network: 'regtest', timeoutMs: 180000 }, venue)
+    }
+
+    it('binds a row two seconds past the wall clock when the bind blocks share one second', async function () {
+        const venue = wallClockMirrorVenue(1765000002, sleepingClock(1765000000400))
+        await deliverResponse(wallClockOptions(venue))
+        assert.ok(venue.state.tipAtWait >= 1765000002, 'tip ' + venue.state.tipAtWait + ' is below the row')
+        assert.ok(venue.state.mined.length > 1 + BIND_BLOCKS, 'the fixed bind count would have left the row unbound')
+    })
+
+    it('binds a row several seconds past the wall clock at the drill\'s pacing', async function () {
+        const venue = wallClockMirrorVenue(1765000008, sleepingClock(1765000000400))
+        await deliverResponse(wallClockOptions(venue))
+        assert.ok(venue.state.tipAtWait >= 1765000008, 'tip ' + venue.state.tipAtWait + ' is below the row')
+    })
+
+    it('fails fast, naming the row time, when the hubs skipped the regtest forward margin', async function () {
+        const time = sleepingClock(1765000000400)
+        const venue = wallClockMirrorVenue(1765000120, time)
+        await assert.rejects(deliverResponse(wallClockOptions(venue)),
+            /effective_time 1765000120 not reached after \d+ blocks: newest indexed block \d+ has block_time/)
+        assert.strictEqual(venue.state.tipAtWait, null)
+        assert.ok(time.state.ms - 1765000000400 < 60000, 'the miss should surface well inside the 180 s budget')
+    })
+
     it('fails at the wait, naming the era, when the indexer never binds the broadcast', async function () {
         const venue = chainEraVenue()
         venue.indexerDatabase.waitForAttestationResponse = async () => null
