@@ -34,6 +34,22 @@ async function responseRowFromHub(hub, network, requestId) {
     return rows && rows.length ? rows[0] : null
 }
 
+// How many ok response rows these hubs hold for a request. An absence drill reads this beside
+// the on-chain count, because a mirror-era response never reaches the attests table.
+async function countHubResponseRows(options) {
+    const requestId = String(options.requestId || '').toLowerCase()
+    const network = options.network || 'regtest'
+    const counts = await Promise.all((options.hubs || []).map(async (hub) => {
+        const rows = await hub.db.doQuery(
+            'SELECT COUNT(*) AS n FROM attestation_responses ' +
+            'WHERE network = ? AND request_id = ? AND status = \'ok\'',
+            [network, requestId]
+        )
+        return rows && rows.length ? Number(rows[0].n) : 0
+    }))
+    return counts.reduce((sum, n) => sum + n, 0)
+}
+
 // A production indexer follows one hub, while this PBFT drill owns every hub in
 // its mesh. Requiring the row on all of them proves the finalized artifact was
 // retained across the federation before one copy enters the consumer seam.
@@ -134,6 +150,7 @@ module.exports = {
     REGTEST_RESPONSE_MIRROR_CONFIG,
     RESPONSE_COLUMNS,
     waitForHubResponseRows,
+    countHubResponseRows,
     mirrorResponseToIndexer,
     readIndexerTip,
     mineUntilRowBindable

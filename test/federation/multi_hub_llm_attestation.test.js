@@ -21,7 +21,9 @@
  *   1. stake all three hub pubkeys on-chain (attestation capability);
  *   2. deploy a contract that requests provider='llm', redundancy=3;
  *   3. EXECUTE -> each hub fetches via claude_spawn -> ATTEST_PROPOSE -> PBFT
- *      PROPOSE/PREPARE/COMMIT -> leader publishes ATTEST v1 on-chain;
+ *      PROPOSE/PREPARE/COMMIT -> the response reaches the indexer by the route
+ *      the request's era names (the mirror table seam, or the leader's
+ *      on-chain broadcast);
  *   4. assert >=3 verified signatures (one per hub) + the callback fires with the
  *      model's answer ("4").
  *
@@ -41,8 +43,10 @@ const stakeHelper = require('../helpers/stakeHelper')
 const gasHelper = require('../helpers/gasHelper')
 const vmHelper = require('../helpers/vmHelper')
 const transactionHelper = require('../helpers/core/transactionHelper')
-const { MultiValidatorHub } = require('../helpers/multiValidatorHubHelper')
+const { MultiValidatorHub, loadHubModule } = require('../helpers/multiValidatorHubHelper')
 const { requireFederationEnv, assertCleanValidatorSet } = require('../helpers/federationGuards')
+const { REGTEST_RESPONSE_MIRROR_CONFIG } = require('./support/attest_response_mirror_delivery')
+const { recordingBroadcastHook, deliverRequestResponse } = require('./support/attest_response_delivery')
 
 async function internalSettleStack() {
     await utxoTrackerConnector.quiesce({ timeoutMs: 30000, pollMs: 250, regtestMiner: regtestMinerConnector })
@@ -51,6 +55,7 @@ async function internalSettleStack() {
 let mvh           = null
 let contractIndex = null
 let owner         = null
+let publisher     = null   // recordingBroadcastHook over a funded publisher address
 const stakers       = []
 
 // Deterministic arithmetic prompt: every hub's model must answer "4", so
@@ -86,7 +91,9 @@ async function setUpMultiHubLlm(context) {
     // makes the three hubs unreliable to select. Fail fast.
     await assertCleanValidatorSet(indexerDatabase)
 
-    mvh = new MultiValidatorHub({ count: 3 })
+    // The forward override keeps the signed effective_time of a response within reach of the
+    // blocks this drill mines.
+    mvh = new MultiValidatorHub({ count: 3, extraP2pConfig: REGTEST_RESPONSE_MIRROR_CONFIG })
     await mvh.start()
     const pubkeys = mvh.getPubkeys()
 
@@ -130,10 +137,10 @@ async function setUpMultiHubLlm(context) {
     )
     await regtestMinerConnector.generateBlocks(2)
     await internalSettleStack()
-    mvh.setBroadcastHook(async (wirePayload) => {
-        const txHash = await transactionHelper.createAndSendTransaction(publisherAddr, wirePayload)
-        return { txid: txHash }
-    })
+    publisher = recordingBroadcastHook((wirePayload, onBroadcast) =>
+        transactionHelper.createAndSendTransaction(publisherAddr, wirePayload, null, [], null, null, false,
+            { onBroadcast }))
+    mvh.setBroadcastHook(publisher.hook)
 }
 
 async function tearDownMultiHubLlm() {
@@ -151,16 +158,21 @@ async function executeMultiHubLlmRequest() {
     return vmHelper.sendExecuteV0(owner, contractIndex, 'askLlm', [envelope])
 }
 
-async function waitForMultiHubLlmResponse(requestId) {
-    // Past CONFIRMATIONS so the hubs fetch.
-    await regtestMinerConnector.generateBlocks(6)
-
-    // Generous wait: 3x claude CLI cold-start + PBFT + on-chain broadcast.
-    return indexerDatabase.waitForAttestationResponse({
-        requestId:      requestId,
-        responseStatus: 'ok',
-        status:         'valid'
-    }, 300_000)
+async function waitForMultiHubLlmResponse(request) {
+    // Mines past CONFIRMATIONS so the hubs fetch, then takes the route the hubs' own era
+    // predicate names: the mirrored row (mined on until the indexer tip reaches its
+    // effective_time) or the leader's broadcast. Generous budget: 3x claude CLI cold-start + PBFT.
+    const delivered = await deliverRequestResponse({
+        eraModule: loadHubModule('src/attestation/response_mirror_era.js'),
+        request,
+        network: NETWORK,
+        hubs: mvh.hubs,
+        recorder: publisher,
+        indexerDatabase,
+        mine: (n) => regtestMinerConnector.generateBlocks(n),
+        timeoutMs: 300_000
+    })
+    return delivered.response
 }
 
 describe('Phase B: multi-hub PBFT for LLM attestation (redundancy=3)', function () {
@@ -184,7 +196,7 @@ describe('Phase B: multi-hub PBFT for LLM attestation (redundancy=3)', function 
         assert.strictEqual(Number(request.redundancy), 3)
         const requestId = request.request_id
 
-        const response = await waitForMultiHubLlmResponse(requestId)
+        const response = await waitForMultiHubLlmResponse(request)
         assert(response, 'attestation_responses row should land with status=ok')
 
         // >=3 verified signatures, one per hub: the multi-hub PBFT proof.

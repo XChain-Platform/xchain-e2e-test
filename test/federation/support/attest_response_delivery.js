@@ -178,7 +178,11 @@ async function deliverResponse(options) {
     const timeoutMs = options.timeoutMs || 180000
     if (['chain', 'mirror', 'legacy'].indexOf(options.era) === -1)
         throw new Error('deliverResponse: unknown era ' + JSON.stringify(options.era))
-    await options.mine(CONFIRMATION_BLOCKS)
+    // A drill that already mined past the confirmation depth while it watched the round passes
+    // 0 here, so the extra blocks cannot carry the request toward its deadline.
+    const confirmationBlocks = options.confirmationBlocks === undefined
+        ? CONFIRMATION_BLOCKS : options.confirmationBlocks
+    if (confirmationBlocks > 0) await options.mine(confirmationBlocks)
     const delivered = options.era === 'mirror'
         ? await deliverThroughMirror(options, timeoutMs)
         : await deliverOnChain(options, timeoutMs)
@@ -215,6 +219,61 @@ async function deliverResponse(options) {
     return delivered
 }
 
+// Deliver the response to a pending request row by the route the hubs' own predicate names
+// for its block, so a drill states no era and cannot disagree with the hubs.
+async function deliverRequestResponse(options) {
+    const era = responseDeliveryEra(options.eraModule, options.network, options.request.block_index)
+    console.log('        response delivery era for request block ' + options.request.block_index + ': ' + era)
+    return deliverResponse(Object.assign({}, options, { era, requestId: options.request.request_id }))
+}
+
+// Record every status the hubs' consensus finalizes. A retryable round (provider_error,
+// no_quorum) is neither published on chain nor mirrored in the mirror and chain eras, so this
+// in-process listener is the only place such a round can be observed.
+function recordFinalizedStatuses(hubs) {
+    const seen = []
+    const detach = hubs.map((hub, index) => {
+        const listener = (event) => seen.push({
+            hub: index,
+            requestId: String(event.requestId).toLowerCase(),
+            status: String(event.status || 'ok')
+        })
+        hub.attestationConsensus.on('request:finalized', listener)
+        return () => hub.attestationConsensus.removeListener('request:finalized', listener)
+    })
+    function count(requestId, status) {
+        const rid = String(requestId).toLowerCase()
+        return seen.filter((entry) => entry.requestId === rid && entry.status === status).length
+    }
+    // The most times any one hub finalized this status for the request. The consensus throttles a
+    // retryable status to one finalization per request on each hub, so more than one is a leak.
+    function maxPerHub(requestId, status) {
+        const rid = String(requestId).toLowerCase()
+        const perHub = new Map()
+        for (const entry of seen)
+            if (entry.requestId === rid && entry.status === status)
+                perHub.set(entry.hub, (perHub.get(entry.hub) || 0) + 1)
+        return Math.max(0, ...perHub.values())
+    }
+    async function waitFor(options) {
+        const timeoutMs = options.timeoutMs || 180000
+        const pollMs = options.pollMs || 1000
+        const now = options.now || Date.now
+        const sleep = options.sleep || delay
+        const deadline = now() + timeoutMs
+        do {
+            const found = count(options.requestId, options.status)
+            if (found) return found
+            if (now() >= deadline) break
+            await sleep(pollMs)
+        } while (now() < deadline)
+        throw new Error('no hub finalized a ' + options.status + ' round for request ' +
+            String(options.requestId).toLowerCase() + ' (saw ' +
+            (seen.map((entry) => entry.status).join(',') || 'none') + ')')
+    }
+    return { seen, count, maxPerHub, waitFor, stop: () => detach.forEach((off) => off()) }
+}
+
 module.exports = {
     CONFIRMATION_BLOCKS,
     BIND_BLOCKS,
@@ -224,5 +283,7 @@ module.exports = {
     parseResponseWire,
     assertChainWireAdmission,
     waitForResponseBroadcast,
-    deliverResponse
+    deliverResponse,
+    deliverRequestResponse,
+    recordFinalizedStatuses
 }
