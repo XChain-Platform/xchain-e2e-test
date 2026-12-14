@@ -201,6 +201,9 @@ describe('check-wait-swallow: the live tree', function () {
     // The gate is only worth its CI slot if the tree it guards is clean now;
     // a report of "42 known swallows" is a number nobody acts on.
     it('finds no swallowed give-up anywhere under test/', function () {
+        // The scan reads every file under test/ synchronously, and the fast tier runs this
+        // file without the unit script's --timeout, so it takes the same allowance here.
+        this.timeout(30000)
         const { helpers, tests } = gate.scan()
         const shown = (h) => h.file + ':' + h.line + '  ' + h.text
         assert.deepStrictEqual(helpers.map(shown), [],
