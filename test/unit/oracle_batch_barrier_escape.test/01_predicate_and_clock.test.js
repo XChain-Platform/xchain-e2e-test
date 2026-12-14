@@ -67,7 +67,108 @@ function registerPredicateMirror() {
             'the case set must straddle the boundary: ' + openCases + ' open, ' + closedCases + ' closed');
     });
 
+registerRefloorDivergence();
 registerReadingGapsAndGrace();
+}
+
+// A bounded price mirror asked for a block below its floor sets the re-floor flag,
+// and the shipped predicate then holds the barrier shut whatever the two clocks
+// read, until a full re-mirror drains. Neither /status nor the deferral line
+// carries that flag, so the drill cannot mirror it: this pins the divergence to
+// exactly the cases the drill reads as open, and pins that the drill's input is
+// blind to the flag, so publishing it turns this red and the drill gains it then.
+// The admission-era branch, which the drill does not read, must hold shut as well.
+function registerRefloorDivergence() {
+    it('differs from priceTimeSyncSatisfied under a price mirror re-floor only where a clock clause reads open', function () {
+        if (!haveHubDbSync(this)) return;
+        const shipped = (maxTs, watermark, blockTime, refloor) => {
+            const inst = makeHubDbSync();
+            inst.priceBootstrapped     = true;
+            inst._priceMirrorRefloor   = refloor;
+            inst.priceSyncMaxTimestamp = maxTs;
+            inst.streamWatermark       = watermark;
+            inst.priceWatermarkGraceS  = GRACE_S;
+            return inst.priceTimeSyncSatisfied(blockTime);
+        };
+
+        const bt = B.barrierBlockTime;
+        const cases = [
+            // [priceSyncMaxTimestamp, streamWatermark, the drill reads it open]
+            [0, 0, false],
+            [bt - 1, bt + GRACE_S - 1, false],        // one short of both clauses
+            [bt, 0, true],                            // content, exactly on the boundary
+            [bt + 1, 0, true],                        // content, past it
+            [0, bt + GRACE_S, true],                  // watermark, exactly on the boundary
+            [0, bt + GRACE_S + 1, true],              // watermark, past it
+            [bt, bt + GRACE_S, true],                 // both at once
+            [1788982085, 1788987262, false],          // run 5's own last closed reading
+            [1788982085, 1788987315, true]            // the instant it would have opened
+        ];
+        let diverged = 0;
+        for (const [maxTs, watermark, drillOpen] of cases) {
+            const at = 'priceSyncMaxTimestamp=' + maxTs + ', streamWatermark=' + watermark;
+            const c = drill.barrierClauses(
+                { priceSyncMaxTimestamp: maxTs, streamWatermark: watermark }, bt, GRACE_S);
+            assert.strictEqual(c.content || c.watermark, drillOpen, 'the drill misread ' + at);
+            assert.strictEqual(shipped(maxTs, watermark, bt, false), drillOpen,
+                'off a re-floor the predicate and the drill must agree on ' + at);
+            assert.strictEqual(shipped(maxTs, watermark, bt, true), false,
+                'a re-floor must hold the barrier shut on ' + at);
+            if (drillOpen) diverged++;
+        }
+        assert.ok(diverged >= 4 && diverged < cases.length,
+            'the re-floor cases must include open and closed readings: ' + diverged + ' of ' + cases.length);
+
+        // The drill reads only mirrorStatus() (and the deferral line, which prints the
+        // same two numbers), so a re-floor must leave that body unchanged.
+        const status = (refloor) => {
+            const inst = makeHubDbSync();
+            inst.streamWatermark       = bt + GRACE_S;
+            inst.priceSyncMaxTimestamp = bt;
+            inst._priceMirrorRefloor   = refloor;
+            const body = inst.mirrorStatus();
+            delete body.watermarkFrozenMs;
+            delete body.heightsFrozenMs;
+            return body;
+        };
+        assert.deepStrictEqual(status(true), status(false),
+            'mirrorStatus now reports the re-floor: model it in barrierClauses');
+        assertRefloorShutsAdmissionBranch(bt);
+    });
+}
+
+// Past the admission activation the predicate takes its height-keyed branch, which
+// the drill does not mirror, and the re-floor guards that branch on both of its
+// ways open. Each reading opens exactly one way, so dropping either guard is red.
+function assertRefloorShutsAdmissionBranch(bt) {
+    const height = 900000;
+    const admission = (watermark, published, refloor) => {
+        const inst = new HubDbSync({ doQuery: async () => [{ h: 0 }] },
+            { hubUrl: 'http://hub.invalid', network: 'mainnet', coin: 'BTC' });
+        inst._bootstrapDrained     = true;
+        inst.priceBootstrapped     = true;
+        inst._priceMirrorRefloor   = refloor;
+        inst.priceSyncMaxTimestamp = 0;
+        inst.streamWatermark       = watermark;
+        inst.priceWatermarkGraceS  = GRACE_S;
+        inst.heightWatermarks      = { price_snapshots: { BTC: published } };
+        assert.strictEqual(inst.admissionActiveAt(height), true,
+            'the admission readings need a height past the BTC mainnet consumer activation');
+        return inst.priceTimeSyncSatisfied(bt, height);
+    };
+    const cases = [
+        // [streamWatermark, published price_snapshots height, open off a re-floor]
+        [bt + GRACE_S, 0, true],                  // the stream way, height short of target
+        [0, height, true],                        // the height way, stream short
+        [0, 0, false]                             // neither way
+    ];
+    for (const [watermark, published, open] of cases) {
+        const at = 'admission era, streamWatermark=' + watermark + ', published height=' + published;
+        assert.strictEqual(admission(watermark, published, false), open,
+            'off a re-floor the predicate must read ' + open + ' on ' + at);
+        assert.strictEqual(admission(watermark, published, true), false,
+            'a re-floor must hold the barrier shut on ' + at);
+    }
 }
 
 function registerReadingGapsAndGrace() {
