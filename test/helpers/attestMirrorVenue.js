@@ -99,6 +99,7 @@ const {
     indexerHubDbPlan,
     resolveChainOnlyIndexers
 } = require('./attest_mirror_venue/chain_only');
+const { GATE_BOOT_CODES, planGateRowRewrite } = require('./attest_mirror_venue/gate_boot_record');
 // The credential layer, shared with the AT2 replay rig rather than copied: both
 // resolve the same stores in the same order, and two copies of that order drift.
 const {
@@ -3057,10 +3058,67 @@ class AttestMirrorVenue {
                 'a different ledger.');
 
         await this['_conn'].query('CREATE DATABASE IF NOT EXISTS `' + ident(ix.indexerDbName, 'database name') + '`');
-        if (await this['_reuseChainDbIfMatching'](ix, srcName)) return;
-        // A template is a venue database this bring-up already seeded or verified.
-        if (template) await this['_copyChainDbWithinVenue'](template, ix);
-        else await this['_seedChainDbFromStanding'](ix, srcName);
+        if (!(await this['_reuseChainDbIfMatching'](ix, srcName))) {
+            // A template is a venue database this bring-up already seeded or verified.
+            if (template) await this['_copyChainDbWithinVenue'](template, ix);
+            else await this['_seedChainDbFromStanding'](ix, srcName);
+        }
+        await this['_rerecordChainResponseGate'](ix);
+    }
+
+    // The extraEnv indexer `i` is spawned with, read by the gate rewrite as well.
+    ['_indexerExtraEnv'](i) {
+        return withChainResponseEnv(this.chainResponseActivation,
+            mergeIndexerExtraEnv(this.indexerExtraEnv, indexerEnvOverlay(this.indexerEnv, i)));
+    }
+
+    // The chain-response gate key and the height indexer `i` boots it under, resolved by the
+    // spawned indexer tree's own arming rule; null when its spawn leaves the committed value.
+    ['_chainResponseGate'](i) {
+        const raw = (this['_indexerExtraEnv'](i) || {})[CHAIN_RESPONSE_ENV];
+        if (raw === undefined) return null;
+        const src = path.join(this.repoRoot, 'xchain-indexer', 'src');
+        const { REGTEST_ARMING } = require(path.join(src, 'protocol_changes', 'shared_rows.js'));
+        const { regtestHeight } = require(path.join(src, 'protocol_changes', 'regtest_env.js'));
+        const key = Object.keys(REGTEST_ARMING).find((k) => REGTEST_ARMING[k].env === CHAIN_RESPONSE_ENV);
+        const rule = key ? REGTEST_ARMING[key] : null;
+        if (!rule || !rule.keys.includes(String(this.network))) return null;
+        const height = regtestHeight(raw, rule.armedHeight, rule.label, rule.env);
+        if (height === null) return null;
+        return { key, height, canonical: require(path.join(src, 'consensus_rules_digest.js')).canonical };
+    }
+
+    // Re-record only the chain-response row of the copied gate boot record at the height this
+    // indexer boots under, so its boot guard still refuses any other gate moved at or below the
+    // copied tip. A record already holding that height, as a venue indexer's own does, is left alone.
+    async ['_rerecordChainResponseGate'](ix) {
+        const gate = this['_chainResponseGate'](ix.index);
+        if (!gate) return;
+        const db = '`' + ident(ix.indexerDbName, 'database name') + '`.events';
+        const rows = await this['_conn'].query(
+            'SELECT code, data, witness_hash FROM ' + db + ' WHERE code IN (?, ?) ORDER BY id', GATE_BOOT_CODES);
+        const plan = planGateRowRewrite(Array.from(rows || []), gate.key, gate.height, gate.canonical);
+        if (!plan) return;
+        await this['_conn'].query('START TRANSACTION');
+        try {
+            const res = await this['_conn'].query(
+                'UPDATE ' + db + ' SET data = ? WHERE code = ? AND witness_hash = ? AND data = ?',
+                [plan.data, GATE_BOOT_CODES[0], plan.oldBatch, plan.oldData]);
+            if (Number(res && res.affectedRows) !== 1) {
+                throw new Error('attestMirrorVenue[' + this.label + ']: the gate row ' + gate.key + ' in ' +
+                    ix.indexerDbName + ' changed while it was being re-recorded');
+            }
+            await this['_conn'].query(
+                'UPDATE ' + db + ' SET witness_hash = ? WHERE code IN (?, ?) AND witness_hash = ?',
+                [plan.batch, ...GATE_BOOT_CODES, plan.oldBatch]);
+            await this['_conn'].query('COMMIT');
+        } catch (e) {
+            await this['_conn'].query('ROLLBACK');
+            throw e;
+        }
+        console.log('attestMirrorVenue[' + this.label + ']: re-recorded ' + gate.key + ' (' + JSON.stringify(plan.from) +
+                    ' -> ' + gate.height + ') in the gate boot record of ' + ix.indexerDbName + ', so indexer ' +
+                    ix.index + ' boots under its chain-response height and every other gate stays checked.');
     }
 
     async ['_spawnIndexer'](i) {
@@ -3138,8 +3196,7 @@ class AttestMirrorVenue {
             // subsystem that needs it) with the PER-INDEX overlay layered over it, and
             // null when neither was given so an unset venue builds the identical
             // environment it always did. One key, on purpose: see mergeIndexerExtraEnv.
-            extraEnv: withChainResponseEnv(this.chainResponseActivation,
-                mergeIndexerExtraEnv(this.indexerExtraEnv, indexerEnvOverlay(this.indexerEnv, i)))
+            extraEnv: this['_indexerExtraEnv'](i)
         });
 
         // --no-node-snapshot mirrors the package's own `api` script: the contract

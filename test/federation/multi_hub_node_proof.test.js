@@ -71,7 +71,7 @@ const gasHelper          = require('../helpers/gasHelper')
 const transactionHelper  = require('../helpers/core/transactionHelper')
 const { MultiValidatorHub, ValidatorIdentity } = require('../helpers/multiValidatorHubHelper')
 const drill = require('../helpers/node_proof_drill')
-const { requireFederationEnv, assertCleanValidatorSet } = require('../helpers/federationGuards')
+const { requireFederationEnv, requireCoinRpc, assertCleanValidatorSet } = require('../helpers/federationGuards')
 
 // Regtest bitcoind JSON-RPC endpoint (with creds) the FULL hubs answer from.
 // Read process.env because every in-process regtest hub shares this RPC endpoint.
@@ -209,11 +209,7 @@ async function configureNodeProofPublisher() {
 
 async function setupNodeProof() {
     if (!requireFederationEnv(this)) return
-    if (!COIN_RPC) {
-        console.warn('SKIP: FULLNODE_BTC_RPC_URL not set (regtest bitcoind RPC endpoint required)')
-        this.skip()
-        return
-    }
+    if (!requireCoinRpc(this, COIN_RPC, 'FULLNODE_BTC_RPC_URL')) return
     await assertCleanValidatorSet(indexerDatabase)
     await startNodeProofHubs()
     await stakeNodeProofClaimants()

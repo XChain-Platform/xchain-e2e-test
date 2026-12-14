@@ -14,6 +14,7 @@ const fs = require('fs');
 const cryptoHelper = require('../../../helpers/core/cryptoHelper');
 const { loadHubModule } = require('../../../helpers/multiValidatorHubHelper');
 const { startDisposableHubDb } = require('../../../helpers/disposableHubDb');
+const { skipOrRequire } = require('../../../helpers/federationGuards');
 const { S, HUB_DB_PORT, HUB_DB_NAME } = require('./state');
 const { stageProductionSigner } = require('./signer');
 const { stopFederation } = require('./federation');
@@ -59,7 +60,7 @@ function installHooks(){
         // MultiValidatorHub makes one DB per hub. One container serves every
         // federation; each makes its own databases and drops them on teardown.
         S.hubDb = await startDisposableHubDb({ forceDocker: true, port: HUB_DB_PORT, name: HUB_DB_NAME });
-        if (!S.hubDb) { console.log('Skipping degraded-archive acceptance: no Docker available for the disposable hub DB'); this.skip(); }
+        if (!S.hubDb) skipOrRequire(this, 'degraded-archive acceptance: no Docker available for the disposable hub DB');
     
         S.SAP = loadHubModule('src/anchor/publisher.js');
         S.SCE = loadHubModule('src/anchor/checkpoint_engine.js');

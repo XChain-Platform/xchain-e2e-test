@@ -1,0 +1,23 @@
+{
+  "titleEncoding": "sha256",
+  "titleSets": {
+    "46a7608eb31db49d": [
+      "b5b7f0c1da744d4fa05f3b30c53612e9ae4684c6bac369cbdf5dfa0db5484d22",
+      "9683af7d3c27689074d0e0e093007b6fcf3179ffa777e4ab38f4b40b17124655",
+      "a5da67ca4cea555bcb6fe972dfbf49910934844c086e6948888b84b475e4fd7a"
+    ]
+  },
+  "scripts": {
+    "test:unit": {
+      "error": "Mocha exited 1 with 1 failure(s)",
+      "failingTitles": [
+        "b5b7f0c1da744d4fa05f3b30c53612e9ae4684c6bac369cbdf5dfa0db5484d22"
+      ],
+      "fileCount": 1,
+      "files": {
+        "test/unit/scripts/example.test.js": "46a7608eb31db49d"
+      },
+      "titleCount": 3
+    }
+  }
+}

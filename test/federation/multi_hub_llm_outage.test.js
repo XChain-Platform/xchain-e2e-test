@@ -9,12 +9,17 @@
 // contact legal@dankest.llc.
 
 // Live three-hub regtest coverage for LLM attestation outage resilience:
-// provider-error throttling and expiry, mid-window credential recovery,
+// provider-error handling and expiry, mid-window credential recovery,
 // leader rotation after a judge wedges, governance-controlled cross-vendor
 // model fallback, and expiry when one responsible validator is hard-stopped.
 // The venue must begin with a clean validator set and a usable Claude config.
 // All hubs run in this process, so the credential helpers can switch the whole
 // federation between outage and recovery states at call time.
+//
+// A retryable round (provider_error, no_quorum) is neither published on chain nor
+// mirrored in the mirror and chain eras, so the drills observe it where it happens, on
+// each hub's finalized event, and assert that nothing of it reaches the indexer. An ok
+// round reaches the indexer by the route its request's era names.
 
 const dotenv = require('dotenv')
 dotenv.config({ quiet: true })
@@ -29,15 +34,19 @@ const transactionHelper = require('../helpers/core/transactionHelper')
 const { MultiValidatorHub } = require('../helpers/multiValidatorHubHelper')
 const { requireFederationEnv, assertCleanValidatorSet } = require('../helpers/federationGuards')
 const { assertHoldsThroughout } = require('../helpers/consensusWait')
+const { REGTEST_RESPONSE_MIRROR_CONFIG } = require('./support/attest_response_mirror_delivery')
+const { recordingBroadcastHook, recordFinalizedStatuses } = require('./support/attest_response_delivery')
 const {
     ENVELOPE, CONTRACT_CODE,
     internalSettleStack, breakAnthropicCreds, restoreAnthropicCreds,
-    countV1Rows, slot0HubIndex, applyLlmGovernance
+    countV1Rows, countOkRounds, countMirroredRounds, deliverOkRound, slot0HubIndex, applyLlmGovernance
 } = require('./multi_hub_llm_outage.test/support.test')
 
 let mvh = null
 let contractIndex = null
 let owner = null
+let publisher = null   // recordingBroadcastHook over a funded publisher address
+let finalized = null   // every status the hubs' consensus finalized
 
 async function submitRequest(){
         const exec = await vmHelper.sendExecuteV0(owner, contractIndex, 'askLlm', [ENVELOPE])
@@ -99,12 +108,13 @@ async function startOutageFederation(mochaContext) {
 
         mvh = new MultiValidatorHub({
             count: 3,
-            extraP2pConfig: {
+            extraP2pConfig: Object.assign({}, REGTEST_RESPONSE_MIRROR_CONFIG, {
                 ATTESTATION_POLL_MS:          5000,
                 ATTESTATION_ROUND_TIMEOUT_MS: 60000
-            }
+            })
         })
         await mvh.start()
+        finalized = recordFinalizedStatuses(mvh.hubs)
         await stakeOutageValidators(mvh.identities)
         await deployOutageContract()
 
@@ -113,14 +123,15 @@ async function startOutageFederation(mochaContext) {
         )
         await regtestMinerConnector.generateBlocks(2)
         await internalSettleStack()
-        mvh.setBroadcastHook(async (wirePayload) => {
-            const txHash = await transactionHelper.createAndSendTransaction(publisherAddr, wirePayload)
-            return { txid: txHash }
-        })
+        publisher = recordingBroadcastHook((wirePayload, onBroadcast) =>
+            transactionHelper.createAndSendTransaction(publisherAddr, wirePayload, null, [], null, null, false,
+                { onBroadcast }))
+        mvh.setBroadcastHook(publisher.hook)
 }
 
 async function stopOutageFederation() {
         restoreAnthropicCreds()
+        if (finalized) finalized.stop()
         if (mvh) {
             await mvh.stop()
             await mvh.dropDatabases()
@@ -133,25 +144,23 @@ async function proveVendorOutage() {
         const rid = request.request_id
         await regtestMinerConnector.generateBlocks(4)
 
-        const errRow = await indexerDatabase.waitForAttestationResponse({
-            requestId:      rid,
-            responseStatus: 'provider_error',
-            status:         'valid'
-        }, 240000)
-        assert(errRow, 'a valid provider_error ATTEST v1 should land on-chain')
+        await finalized.waitFor({ requestId: rid, status: 'provider_error', timeoutMs: 240000 })
 
-        // Throttle proof: advance the chain across leader-rotation windows and
-        // let several poll/retry cycles run; the (request_id, status) throttle
-        // must keep the on-chain record at exactly one row, even though every
-        // retry round keeps failing and the leader slot rotates.
+        // Retryable rounds stay off chain and are throttled on each hub: advance the chain
+        // across leader-rotation windows and let several poll/retry cycles run; the round
+        // keeps failing and the leader slot rotates, yet no provider_error row may reach the
+        // indexer and no hub may finalize the status for this request a second time.
         await regtestMinerConnector.generateBlocks(3)
-        // Same 75s window, polled, so a second row fails the drill the moment it lands.
+        // Same 75s window, polled, so a row or a second finalization fails the drill at once.
         await assertHoldsThroughout(async () => {
             const rows = await countV1Rows(rid, 'provider_error', false)
-            return { ok: rows <= 1, saw: { providerErrorRows: rows } }
-        }, { windowMs: 75000, intervalMs: 1000, what: 'at most one provider_error row' })
+            const repeats = finalized.maxPerHub(rid, 'provider_error')
+            return { ok: rows === 0 && repeats <= 1, saw: { providerErrorRows: rows, repeats } }
+        }, { windowMs: 75000, intervalMs: 1000, what: 'no provider_error row on chain, one finalization per hub' })
         const total = await countV1Rows(rid, 'provider_error', false)
-        assert.strictEqual(total, 1, 'provider_error must land EXACTLY once, got ' + total)
+        assert.strictEqual(total, 0, 'a retryable provider_error must stay off chain, got ' + total)
+        assert.strictEqual(finalized.maxPerHub(rid, 'provider_error'), 1,
+            'provider_error must finalize EXACTLY once per hub')
 
         const stillPending = await indexerDatabase.checkAttestationRequest({
             requestId: rid, requestStatus: 'pending'
@@ -179,21 +188,11 @@ async function proveRecovery() {
         const rid = request.request_id
         await regtestMinerConnector.generateBlocks(4)
 
-        const errRow = await indexerDatabase.waitForAttestationResponse({
-            requestId:      rid,
-            responseStatus: 'provider_error',
-            status:         'valid'
-        }, 240000)
-        assert(errRow, 'outage should be recorded for the second request too')
+        await finalized.waitFor({ requestId: rid, status: 'provider_error', timeoutMs: 240000 })
 
         restoreAnthropicCreds()
 
-        const okRow = await indexerDatabase.waitForAttestationResponse({
-            requestId:      rid,
-            responseStatus: 'ok',
-            status:         'valid'
-        }, 300000)
-        assert(okRow, 'request must be fulfilled once creds are restored')
+        const okRow = await deliverOkRound({ mvh, publisher, request, timeoutMs: 300000 })
 
         const sigs = await indexerDatabase.getAttestationValidatorSignatures(okRow.action_index)
         assert(sigs.length >= 3, 'expected 3 verified validator signatures, got ' + sigs.length)
@@ -231,14 +230,11 @@ async function proveLeaderRotation() {
             // window, so slot-0 (the wedged hub) leads the first round: its
             // agree() throws -> the round publishes status='no_quorum'.
             await regtestMinerConnector.generateBlocks(4)
-            const noqRow = await indexerDatabase.waitForAttestationResponse({
-                requestId:      rid,
-                responseStatus: 'no_quorum',
-                status:         'valid'
-            }, 240000)
-            assert(noqRow, 'wedged leader should yield a valid no_quorum ATTEST v1')
-            assert.strictEqual(await countV1Rows(rid, 'no_quorum', false), 1,
-                'no_quorum must be throttled to one publication')
+            await finalized.waitFor({ requestId: rid, status: 'no_quorum', timeoutMs: 240000 })
+            assert.strictEqual(await countV1Rows(rid, 'no_quorum', false), 0,
+                'a retryable no_quorum must stay off chain')
+            assert.strictEqual(finalized.maxPerHub(rid, 'no_quorum'), 1,
+                'no_quorum must be throttled to one finalization per hub')
 
             const stillPending = await indexerDatabase.checkAttestationRequest({
                 requestId: rid, requestStatus: 'pending'
@@ -250,12 +246,7 @@ async function proveLeaderRotation() {
             // Slot-0 stays wedged throughout: fulfillment proves the ROTATED
             // leader ran the judge.
             await regtestMinerConnector.generateBlocks(3)
-            const okRow = await indexerDatabase.waitForAttestationResponse({
-                requestId:      rid,
-                responseStatus: 'ok',
-                status:         'valid'
-            }, 300000)
-            assert(okRow, 'a rotated leader must fulfill the request while slot-0 is wedged')
+            const okRow = await deliverOkRound({ mvh, publisher, request, timeoutMs: 300000 })
 
             const sigs = await indexerDatabase.getAttestationValidatorSignatures(okRow.action_index)
             assert(sigs.length >= 3, 'expected 3 verified sigs (wedged hub still co-signs), got ' + sigs.length)
@@ -292,11 +283,11 @@ async function provePinnedFailure(request) {
     const tip = Number(await nodeConnector.getBlockCount())
     if (target > tip) await regtestMinerConnector.generateBlocks(target - tip)
     await assertHoldsThroughout(async () => {
-        const okRows = await countV1Rows(rid, 'ok', false)
+        const okRows = await countOkRounds({ requestId: rid, hubs: mvh.hubs })
         const pending = await indexerDatabase.checkAttestationRequest({ requestId: rid, requestStatus: 'pending' })
         return { ok: okRows === 0 && !!pending, saw: { okRows, pending: !!pending } }
     }, { windowMs: 90000, intervalMs: 1000, what: 'the pinned request staying unfulfilled and pending' })
-    assert.strictEqual(await countV1Rows(rid, 'ok', false), 0,
+    assert.strictEqual(await countOkRounds({ requestId: rid, hubs: mvh.hubs }), 0,
         'segment-2 request must NOT fulfill: fetch is pinned to the openai model')
     assert(await indexerDatabase.checkAttestationRequest({ requestId: rid, requestStatus: 'pending' }),
         'ladder request should still be pending on the unprovisioned vendor')
@@ -305,10 +296,7 @@ async function provePinnedFailure(request) {
 async function proveModelLadderControl() {
     const control = await submitRequest()
     await regtestMinerConnector.generateBlocks(4)
-    const okRow = await indexerDatabase.waitForAttestationResponse({
-        requestId: control.request_id, responseStatus: 'ok', status: 'valid'
-    }, 300000)
-    assert(okRow, 'control request must fulfill under the new governance config')
+    const okRow = await deliverOkRound({ mvh, publisher, request: control, timeoutMs: 300000 })
     if (okRow.meta) assert(/claude-sonnet-4-6/.test(String(okRow.meta)),
         'control fetch should have served from the segment-1 model; meta=' + okRow.meta)
 }
@@ -320,10 +308,7 @@ async function proveGovernanceModelLadder() {
         assert(Number(request.block_index) >= activation,
             'request must land at/after the governance activation block')
         await regtestMinerConnector.generateBlocks(4)
-        const errRow = await indexerDatabase.waitForAttestationResponse({
-            requestId: request.request_id, responseStatus: 'provider_error', status: 'valid'
-        }, 240000)
-        assert(errRow, 'segment-1 outage should be recorded')
+        await finalized.waitFor({ requestId: request.request_id, status: 'provider_error', timeoutMs: 240000 })
         await provePinnedFailure(request)
         await proveModelLadderControl()
         await mineToPastDeadline(request)
@@ -343,17 +328,21 @@ async function proveHardKill() {
         const rid = request.request_id
         const idx = slot0HubIndex(mvh, rid)
         await mvh['_stopOne'](mvh.hubs[idx])
+        const survivors = mvh.hubs.filter((hub, index) => index !== idx)
+        // A valid response is an on-chain v1 or a mirror row on a surviving hub.
+        const validRoundsOf = async () => (await countV1Rows(rid, null, true)) +
+            (await countMirroredRounds({ requestId: rid, hubs: survivors }))
 
         await regtestMinerConnector.generateBlocks(4)
         // Same 75s window, polled, so a valid row fails the drill the moment it lands.
         await assertHoldsThroughout(async () => {
-            const rows = await countV1Rows(rid, null, true)
+            const rows = await validRoundsOf()
             return { ok: rows === 0, saw: { validRows: rows } }
-        }, { windowMs: 75000, intervalMs: 1000, what: 'no valid v1 row with slot-0 dead' })
+        }, { windowMs: 75000, intervalMs: 1000, what: 'no valid response with slot-0 dead' })
 
-        const validRows = await countV1Rows(rid, null, true)
+        const validRows = await validRoundsOf()
         assert.strictEqual(validRows, 0,
-            'no VALID v1 may land with a dead responsible validator, got ' + validRows)
+            'no VALID response may land with a dead responsible validator, got ' + validRows)
         const totalRows = await countV1Rows(rid, null, false)
         if (totalRows > 0) {
             console.warn('drill 5: ' + totalRows + ' non-valid v1 row(s) landed (under-quorum broadcast); acceptable but wasteful')
@@ -379,10 +368,10 @@ function registerOutageSuite() {
     this.timeout(45 * 60 * 1000)
     before(function () { return startOutageFederation(this) })
     after(stopOutageFederation)
-    it('1. vendor outage: exactly one on-chain provider_error, request stays pending, expiry refunds via callback',
+    it('1. vendor outage: provider_error stays off chain, request stays pending, expiry refunds via callback',
         proveVendorOutage)
-    it('2. recovery mid-window: provider_error recorded, creds restored, same request fulfilled', proveRecovery)
-    it('3. leader rotation: wedged slot-0 judge publishes one no_quorum, a rotated leader then fulfills',
+    it('2. recovery mid-window: provider_error finalized, creds restored, same request fulfilled', proveRecovery)
+    it('3. leader rotation: wedged slot-0 judge finalizes one no_quorum, a rotated leader then fulfills',
         proveLeaderRotation)
     it('4. governance model ladder: segment 2 pins the cross-vendor model deterministically',
         proveGovernanceModelLadder)

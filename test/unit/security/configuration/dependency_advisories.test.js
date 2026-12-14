@@ -137,8 +137,10 @@ function parse(version) {
 
 // Which of the advisories above are reachable here at all. This file is
 // shared verbatim across siblings whose dependency sets differ, so an
-// advisory for a package this tree never pulls in is genuinely not
-// applicable rather than silently passing.
+// advisory for a package this tree never pulls in has nothing to assert
+// about a lock entry. Its pin row still runs when the tree declares a pin
+// anyway, and its lock row is only registered once the lock carries the
+// package, so no row exists that can only ever be pending.
 function lockEntries(name) {
     return Object.entries(lock.packages)
         .filter(([key]) => key.split('node_modules/').pop() === name);
@@ -160,7 +162,7 @@ describe('Security: remediated dependency advisories @regression @tier4', functi
         const present = lockEntries(adv.name).length > 0;
 
         it(`ADV-1: package.json pins ${adv.name} at or above ${floor}`, function () {
-            if (!present) return this.skip();
+            if (!present && !pinnedRange(adv.name)) return this.skip();
             const range = pinnedRange(adv.name);
             assert.ok(range,
                 `expected ${adv.name} in overrides, dependencies or devDependencies`);
@@ -169,8 +171,9 @@ describe('Security: remediated dependency advisories @regression @tier4', functi
                 `${adv.name} pin ${range} is below the patched version ${floor}`);
         });
 
+        if (!present) return;
+
         it(`ADV-2: every ${adv.name} entry in package-lock.json is at or above ${floor}`, function () {
-            if (!present) return this.skip();
             const entries = lockEntries(adv.name);
 
             entries.forEach(([key, entry]) => {

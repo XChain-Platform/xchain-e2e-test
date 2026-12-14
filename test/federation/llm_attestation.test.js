@@ -15,8 +15,9 @@
  * Drives an ATTEST v0 (request, provider='llm', redundancy=1) through a
  * single in-process xchain-hub via the LLM provider's `claude_spawn`
  * transport. Single-validator means no PBFT. The one responsible hub
- * fetches via the spawned `claude` CLI and publishes the on-chain
- * ATTEST v1 (response) directly.
+ * fetches via the spawned `claude` CLI; its response reaches the indexer
+ * by the route the request's era names (the mirror table seam, or the
+ * leader's on-chain broadcast).
  *
  * Auth: HUB_CLAUDE_CONFIG_DIR points at a dir populated by a prior
  *   `CLAUDE_CONFIG_DIR=<dir> claude login`. The hub's `claude-spawn`
@@ -35,8 +36,10 @@ const stakeHelper = require('../helpers/stakeHelper')
 const gasHelper = require('../helpers/gasHelper')
 const vmHelper = require('../helpers/vmHelper')
 const transactionHelper = require('../helpers/core/transactionHelper')
-const { MultiValidatorHub } = require('../helpers/multiValidatorHubHelper')
+const { MultiValidatorHub, loadHubModule } = require('../helpers/multiValidatorHubHelper')
 const { requireFederationEnv, assertCleanValidatorSet } = require('../helpers/federationGuards')
+const { REGTEST_RESPONSE_MIRROR_CONFIG } = require('./support/attest_response_mirror_delivery')
+const { recordingBroadcastHook, deliverRequestResponse } = require('./support/attest_response_delivery')
 
 async function internalSettleStack() {
     await utxoTrackerConnector.quiesce({ timeoutMs: 30000, pollMs: 250, regtestMiner: regtestMinerConnector })
@@ -45,6 +48,7 @@ async function internalSettleStack() {
 let mvh           = null
 let contractIndex = null
 let owner         = null
+let publisher     = null   // recordingBroadcastHook over a funded publisher address
 
 // The contract embeds a deterministic arithmetic prompt. A model that
 // answers anything other than "4" is broken. The single-hub path runs the
@@ -84,7 +88,9 @@ async function setUpLlmHub(context) {
     // so the chain must have no other active stakes. Fail fast if it does.
     await assertCleanValidatorSet(indexerDatabase)
 
-    mvh = new MultiValidatorHub({ count: 1 })
+    // The forward override keeps the signed effective_time of a response within reach of the
+    // blocks this drill mines.
+    mvh = new MultiValidatorHub({ count: 1, extraP2pConfig: REGTEST_RESPONSE_MIRROR_CONFIG })
     await mvh.start()
     const pubkey = mvh.getPubkeys()[0]
 
@@ -126,10 +132,10 @@ async function setUpLlmHub(context) {
     )
     await regtestMinerConnector.generateBlocks(2)
     await internalSettleStack()
-    mvh.setBroadcastHook(async (wirePayload) => {
-        const txHash = await transactionHelper.createAndSendTransaction(publisherAddr, wirePayload)
-        return { txid: txHash }
-    })
+    publisher = recordingBroadcastHook((wirePayload, onBroadcast) =>
+        transactionHelper.createAndSendTransaction(publisherAddr, wirePayload, null, [], null, null, false,
+            { onBroadcast }))
+    mvh.setBroadcastHook(publisher.hook)
 }
 
 async function tearDownLlmHub() {
@@ -147,16 +153,21 @@ async function executeLlmRequest() {
     return vmHelper.sendExecuteV0(owner, contractIndex, 'askLlm', [envelope])
 }
 
-async function waitForLlmResponse(requestId) {
-    // Past CONFIRMATIONS
-    await regtestMinerConnector.generateBlocks(6)
-
-    // Generous wait: claude CLI cold-start + completion + on-chain broadcast.
-    return indexerDatabase.waitForAttestationResponse({
-        requestId:      requestId,
-        responseStatus: 'ok',
-        status:         'valid'
-    }, 240_000)
+async function waitForLlmResponse(request) {
+    // Mines past CONFIRMATIONS, then takes the route the hubs' own era predicate names: the
+    // mirrored row (mined on until the indexer tip reaches its effective_time) or the leader's
+    // broadcast. Generous budget: claude CLI cold-start + completion.
+    const delivered = await deliverRequestResponse({
+        eraModule: loadHubModule('src/attestation/response_mirror_era.js'),
+        request,
+        network: NETWORK,
+        hubs: mvh.hubs,
+        recorder: publisher,
+        indexerDatabase,
+        mine: (n) => regtestMinerConnector.generateBlocks(n),
+        timeoutMs: 240_000
+    })
+    return delivered.response
 }
 
 describe('LLM attestation provider: redundancy=1 via claude_spawn', function () {
@@ -180,7 +191,7 @@ describe('LLM attestation provider: redundancy=1 via claude_spawn', function () 
         assert.strictEqual(Number(request.redundancy), 1)
         const requestId = request.request_id
 
-        const response = await waitForLlmResponse(requestId)
+        const response = await waitForLlmResponse(request)
         assert(response, 'attestation_responses row should land with status=ok')
 
         // Single validator → single signature

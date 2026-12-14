@@ -16,7 +16,7 @@
  ********************************************************************/
 
 const assert = require('assert');
-const { drill, sibling, HubDbSync, haveHubDbSync, B, RUN5_DEFERRAL_SAMPLES, GRACE_S, statusSeries } = require('./helpers/fixtures.js');
+const { drill, sibling, makeHubDbSync, haveHubDbSync, B, RUN5_DEFERRAL_SAMPLES, GRACE_S, statusSeries } = require('./helpers/fixtures.js');
 
 function registerUngatedBlock() {
     // `blockMayReadPrice` is `blockTransactions.length > 0`
@@ -132,13 +132,10 @@ function registerDeferralSample() {
 
 function registerReadBarrierState() {
     it('maps hubMirror onto the predicate\'s two inputs', async function () {
-        if (!haveHubDbSync) return this.skip();
+        if (!haveHubDbSync(this)) return;
         // The shipped mirrorStatus(), driven on a real instance, so the field
         // names this drill reaches for are the ones the endpoint emits.
-        const inst = Object.create(HubDbSync.prototype);
-        inst.enabled = true;
-        inst.ws = null;
-        inst['_bootstrapDrained'] = true;
+        const inst = makeHubDbSync();
         inst.streamWatermark = 1788987132;
         inst.priceSyncMaxTimestamp = 1788982085;
         inst.oracleSyncTimestamp = 0;

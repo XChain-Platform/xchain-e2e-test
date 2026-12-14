@@ -43,6 +43,26 @@ function internalMustRun(){
     return v === '1' || v === 'true'
 }
 
+// The one place a federation suite decides what a missing prerequisite means.
+// Any skip a federation or anchor suite takes for want of Docker, a database, an
+// RPC endpoint or a venue goes through here, never straight to `ctx.skip()`: a
+// bare skip exits 0 with every test pending, which a required leg reads as green
+// while asserting nothing.
+//
+// With E2E_REQUIRE_FEDERATION set the missing prerequisite throws, so the hook
+// fails and the run exits non-zero with the reason in the failure. Unset (local
+// ad-hoc dev) it logs the reason and skips via the mocha context. Returns false
+// after a skip so callers can `return` on it.
+function skipOrRequire(ctx, reason){
+    if (internalMustRun()){
+        throw new Error('E2E_REQUIRE_FEDERATION is set but ' + reason +
+            '. Provision the environment or unset the flag to allow skipping.')
+    }
+    console.log('[skip] ' + reason)
+    ctx.skip()
+    return false
+}
+
 // Gate a hub-federation suite on its prerequisites. Call from `before()` with
 // the mocha context. Returns true when the suite should proceed; otherwise
 // throws (when E2E_REQUIRE_FEDERATION is set) or skips via the context.
@@ -60,12 +80,20 @@ function requireFederationEnv(ctx, opts){
     }
     if (problems.length === 0) return true
 
-    const msg = 'Federation prerequisites not met: ' + problems.join('; ')
+    return skipOrRequire(ctx, 'Federation prerequisites not met: ' + problems.join('; '))
+}
+
+// Gate a suite that answers from a live coin node on that node's JSON-RPC URL. Without it
+// the suite cannot run, and a skip would read as a pass, so a run that requires federation
+// fails instead. Returns true when the URL is present; otherwise throws or skips via ctx.
+function requireCoinRpc(ctx, rpcUrl, envName){
+    if (rpcUrl) return true
+    const msg = envName + ' is not set (the regtest coin node JSON-RPC endpoint is required)'
     if (internalMustRun()){
         throw new Error('E2E_REQUIRE_FEDERATION is set but ' + msg +
-            '. Provision the environment or unset the flag to allow skipping.')
+            '. Provide the endpoint or unset the flag to allow skipping.')
     }
-    console.log('[skip] ' + msg)
+    console.warn('SKIP: ' + msg)
     ctx.skip()
     return false
 }
@@ -168,7 +196,9 @@ function requireResponsibleValidator(ctx, request, pubkey, label){
 }
 
 module.exports = {
+    skipOrRequire,
     requireFederationEnv,
+    requireCoinRpc,
     assertCleanValidatorSet,
     pinnedResponsibleSet,
     isResponsibleFor,

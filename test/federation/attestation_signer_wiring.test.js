@@ -39,6 +39,7 @@ const os     = require('os')
 const path   = require('path')
 
 const { MultiValidatorHub } = require('../helpers/multiValidatorHubHelper')
+const { skipOrRequire } = require('../helpers/federationGuards')
 
 let mvh = null
 let tmpDir = null
@@ -46,8 +47,7 @@ let savedSignerModule, savedQueuePath
 
 async function setUpSigner(context) {
     if (!process.env.HUB_DB_USER || !process.env.HUB_DB_PASS) {
-        console.log('        (skipping: HUB_DB_USER/HUB_DB_PASS not set)')
-        context.skip()
+        skipOrRequire(context, 'HUB_DB_USER/HUB_DB_PASS not set')
     }
 
     // Operator-style signer module in a temp dir. The hub requires it

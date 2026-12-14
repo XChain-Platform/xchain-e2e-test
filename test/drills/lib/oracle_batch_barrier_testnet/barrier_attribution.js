@@ -94,6 +94,10 @@ async function readBarrierState(indexerPort, source) {
     }
 }
 
+// The two clock clauses of the indexer's priceTimeSyncSatisfied below its admission
+// activation. Its price mirror re-floor also holds the barrier shut, but no sample
+// carries that flag, so a sample read during a re-floor can show a clause open on a
+// block that is still held.
 function barrierClauses(sample, blockTime, graceS) {
     const max = finite(sample && sample.priceSyncMaxTimestamp);
     const watermark = finite(sample && sample.streamWatermark);

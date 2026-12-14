@@ -40,3 +40,6 @@ xchain-utxo-tracker
 xchain-regtest-miner
 # The gated-send tripwire in the protocol size-limit regression.
 xchain-wallet
+# The venue gate parity guard (stack_gate_parity.test) reads the attest-mirror compose from this
+# checkout and throws under XCHAIN_REQUIRE_SIBLINGS=1 when it is absent.
+xchain-node

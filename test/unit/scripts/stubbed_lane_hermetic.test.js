@@ -15,28 +15,22 @@
 // itself on a host without Docker and the lane still reports a number. A live
 // suite split into a same-named `<root>.test/` directory lands one directory deep,
 // exactly where the stubbed glob looks, so these guards resolve the real selection
-// with mocha's own file collector and check it by location and by content. They
-// also pin the other half of that exclusion: every split part of a live root is
-// reached from its root, or excluding its directory drops it from every lane.
+// with mocha's own file collector (support/mocha_selection) and check it by
+// location and by content. They also pin the other half of that exclusion: every
+// split part of a live root is reached from its root, or excluding its directory
+// drops it from every lane.
 
 const assert = require('assert')
 const fs     = require('fs')
 const path   = require('path')
 const { pathToFileURL } = require('url')
-const collectFiles = require('mocha/lib/cli/collect-files.cjs')
+const { resolveSelection } = require('./support/mocha_selection')
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..', '..')
 const INTEGRATION_DIR = path.join(REPO_ROOT, 'test', 'integration')
 const LIVE_MARKERS = /require\([^)]*\b(disposableHubDb|multiValidatorHubHelper)\b/
 const HERMETIC_DIRS = ['database', 'errors', 'helpers', 'parity', 'pipeline', 'setup', 'state']
 const HERMETIC_SPECS = HERMETIC_DIRS.map(dir => `test/integration/${dir}/**/*.test.js`)
-
-// Resolve a mocha spec/ignore selection to sorted repo-relative paths.
-function resolveSelection(spec, ignore) {
-    const out = collectFiles({ spec, ignore, extension: ['js'], file: [], recursive: false, sort: false })
-    const files = Array.isArray(out) ? out : out.files
-    return files.map(f => path.relative(REPO_ROOT, f).split(path.sep).join('/')).sort()
-}
 
 // Read the spec and --ignore globs out of the npm stubbed script.
 function stubbedScriptConfig() {

@@ -16,6 +16,11 @@ docker compose -p hub-failover \
 npm run test:drill:hub-failover
 ```
 
+The drill runs only by hand: no CI script, live tier or platform job invokes it.
+It skips, printing a `SKIPPED:` line with the failed probe, when docker is not
+usable (`docker version` does not answer). A venue run that wants a broken docker to
+fail loudly instead sets `XCHAIN_REQUIRE_SIBLINGS=1`, which runs the drill regardless.
+
 `XCHAIN_HUB_FAILOVER_NODE_DIR` can point at a non-sibling xchain-node checkout.
 The Compose path, project, state file, Docker executable, and published ports
 also have `XCHAIN_HUB_FAILOVER_*` overrides matching the names in the driver.

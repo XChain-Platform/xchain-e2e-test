@@ -13,11 +13,13 @@
 const path = require('path')
 const { HubFailoverProcessDriver, parseArgs } = require('./lib/hubFailoverProcessDriver')
 const { optionsFromEnv, runHubFailoverDrill } = require('./lib/hubFailoverDrill')
+const { skipWithoutDocker } = require('./lib/hubFailoverDockerGuard')
 
 describe('two-hub indexer failover drill', function () {
     this.timeout(0)
 
     it('moves all indexers, observes caught_up recovery, fans out the report, and preserves BTC parity', async function () {
+        skipWithoutDocker(this, process.env)
         const customCommand = process.env.XCHAIN_HUB_FAILOVER_DRIVER
         const command = customCommand || process.execPath
         const args = customCommand

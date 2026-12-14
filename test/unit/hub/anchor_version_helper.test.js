@@ -275,9 +275,9 @@ describe('anchorVersionHelper', function () {
 describe('anchorVersionHelper', function () {
     describe('hubFlagDays (live wiring)', function () {
         it('reads the hub\'s own frozen predicates when a checkout is resolvable', function () {
-            let fd;
-            try { fd = av.hubFlagDays(); }
-            catch (e) { return this.skip(); }          // no xchain-hub checkout on this box
+            // No skip path: the helper module already requires the hub at load, so a
+            // hub that cannot be resolved or has moved a module fails here.
+            const fd = av.hubFlagDays();
             assert.strictEqual(typeof fd.isCheckpointCommitmentActive, 'function');
             assert.strictEqual(typeof fd.isAnchorRewardActive, 'function');
             assert.strictEqual(typeof fd.isArchiveRewardActive, 'function');
@@ -285,6 +285,10 @@ describe('anchorVersionHelper', function () {
             // why an isolated venue at a high snapshot_block still earns rewards.
             assert.strictEqual(fd.isAnchorRewardActive(218, 'regtest'), true);
             assert.strictEqual(fd.isArchiveRewardActive(218, 'regtest'), true);
+            assert.strictEqual(fd.isCheckpointCommitmentActive(0, 'regtest'), true,
+                'the commitment flag-day is armed from regtest genesis');
+            assert.strictEqual(fd.isCheckpointCommitmentActive(218, 'nonet'), false,
+                'an unknown network is never active');
         });
 
         it('reads v0 + v1 off the REAL flag-days on a regtest row', function () {
@@ -292,8 +296,7 @@ describe('anchorVersionHelper', function () {
             // on a regtest row past the reward thresholds (which regtest arms at
             // genesis). Neither leg has a version ladder left any more: the
             // checkpoint leg is always v0, the archive leg is always v1.
-            try { av.hubFlagDays(); }
-            catch (e) { return this.skip(); }
+            av.hubFlagDays();
             const cp = av.expectedCheckpointAnchor(ROOTED_CP);
             const ar = av.expectedArchiveAnchor(ROOTED_CP);
             assert.deepStrictEqual(cp.accepted, [0], 'the checkpoint leg is v0 only');

@@ -15,6 +15,7 @@ const cryptoHelper = require('../../../helpers/core/cryptoHelper');
 const { MultiValidatorHub, ValidatorIdentity, loadHubModule } = require('../../../helpers/multiValidatorHubHelper');
 const { startDisposableHubDb } = require('../../../helpers/disposableHubDb');
 const { seedWeightSnapshot }   = require('../../../helpers/seededWeightSnapshot');
+const { skipOrRequire }        = require('../../../helpers/federationGuards');
 const { HUB_DB_PORT, HUB_DB_NAME, SNAPSHOT_BLOCK, S, indexerQuery } = require('./state');
 const { stageProductionSigner } = require('./signer');
 
@@ -151,7 +152,7 @@ async function seedSeqBaselines(){
 // env on a live host) instead of provisioning a throwaway root container.
 async function startHubDb(ctx){
     S.hubDb = await startDisposableHubDb({ forceDocker: true, port: HUB_DB_PORT, name: HUB_DB_NAME });
-    if (!S.hubDb) { console.log('Skipping ANCHOR live acceptance: no Docker available for the disposable hub DB'); ctx.skip(); }
+    if (!S.hubDb) skipOrRequire(ctx, 'ANCHOR live acceptance: no Docker available for the disposable hub DB');
 }
 
 // Suite hooks, registered inside the parent describe.

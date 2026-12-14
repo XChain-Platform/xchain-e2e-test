@@ -12,6 +12,10 @@
 
 const crypto = require('crypto')
 
+const { loadHubModule } = require('../../helpers/multiValidatorHubHelper')
+const { countHubResponseRows } = require('../support/attest_response_mirror_delivery')
+const { deliverRequestResponse } = require('../support/attest_response_delivery')
+
 // Five drills exercise provider outage, credential recovery, leader rotation,
 // governance-controlled model fallback, and a stopped responsible validator
 // against one live three-hub federation.
@@ -118,6 +122,35 @@ async function countV1Rows(requestId, responseStatus, onlyValid){
     } finally { await conn.release() }
 }
 
+// A mirror-era response never reaches the attests table, so an absence check that reads only
+// countV1Rows passes vacuously there. The hubs' own mirror rows are the other place a response
+// to this request can sit before the indexer binds it.
+async function countMirroredRounds(options){
+    return countHubResponseRows({ hubs: options.hubs, network: NETWORK, requestId: options.requestId })
+}
+
+async function countOkRounds(options){
+    return (await countV1Rows(options.requestId, 'ok', false)) + (await countMirroredRounds(options))
+}
+
+// Deliver a request's ok round by the route its era names and return the bound response row.
+// The caller already mined past the confirmation depth while it watched the round, so none
+// is added here: the request's deadline is a short count of blocks.
+async function deliverOkRound(options){
+    const delivered = await deliverRequestResponse({
+        eraModule: loadHubModule('src/attestation/response_mirror_era.js'),
+        request: options.request,
+        network: NETWORK,
+        hubs: options.mvh.hubs,
+        recorder: options.publisher,
+        indexerDatabase,
+        mine: (count) => regtestMinerConnector.generateBlocks(count),
+        confirmationBlocks: 0,
+        timeoutMs: options.timeoutMs
+    })
+    return delivered.response
+}
+
 // Reproduce responsible-set ordering by hashing the request id with each lower-case
 // public key. Rotation wedges slot zero's judge while leaving that hub alive to sign;
 // advancing chain height must let a working leader fulfill the same request.
@@ -164,5 +197,5 @@ module.exports = {
     // responsible-set ordering, and the governance mutation shared by those phases.
     ENVELOPE, CONTRACT_CODE,
     internalSettleStack, breakAnthropicCreds, restoreAnthropicCreds,
-    countV1Rows, slot0HubIndex, applyLlmGovernance
+    countV1Rows, countMirroredRounds, countOkRounds, deliverOkRound, slot0HubIndex, applyLlmGovernance
 }
