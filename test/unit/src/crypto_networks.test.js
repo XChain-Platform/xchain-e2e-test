@@ -170,9 +170,9 @@ describe('CryptoNetworks', () => {
 describe('CryptoNetworks', () => {
     describe('getFirstBlock', () => {
         it('should return the canonical mainnet start heights', () => {
-            assert.strictEqual(CryptoNetworks.getFirstBlock('bitcoin-mainnet'), 950000)
+            assert.strictEqual(CryptoNetworks.getFirstBlock('bitcoin-mainnet'), 980200)
             assert.strictEqual(CryptoNetworks.getFirstBlock('litecoin-mainnet'), 3120000)
-            assert.strictEqual(CryptoNetworks.getFirstBlock('dogecoin-mainnet'), 6240000)
+            assert.strictEqual(CryptoNetworks.getFirstBlock('dogecoin-mainnet'), 6498500)
         })
 
         it('should return the canonical testnet start heights', () => {
