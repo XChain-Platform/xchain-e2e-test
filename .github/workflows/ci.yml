@@ -281,7 +281,7 @@ jobs:
         run: npm run test:unit
 
   regression:
-    if: ${{ github.ref == 'refs/heads/develop' || github.base_ref == 'develop' }}
+    if: ${{ github.ref == 'refs/heads/develop' || github.base_ref == 'develop' || github.ref == 'refs/heads/master' || github.base_ref == 'master' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
