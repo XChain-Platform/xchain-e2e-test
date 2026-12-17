@@ -2202,7 +2202,7 @@ function hubExtraEnvFor(venueWide, perIndex, i) {
 // The ATTEST chain-response gate every venue hub and indexer reads (xchain-indexer
 // src/protocol_changes/shared_rows.js REGTEST_ARMING). Regtest commits it at 0, so every
 // venue request would bind from an on-chain ATTEST v7; these drills prove the mirror path,
-// which mainnet leaves behind at 981500 and testnet at 166300.
+// which stays active on mainnet while testnet leaves it behind at 166300.
 const CHAIN_RESPONSE_ENV = 'XC_ATTEST_CHAIN_RESPONSE_REGTEST_ACTIVATION';
 // A height no regtest chain reaches. Only digits move a row committed at 0: unset, off and
 // armed all leave it at 0, so the venue refuses anything but a height or null.

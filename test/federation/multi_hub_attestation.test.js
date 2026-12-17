@@ -25,7 +25,7 @@
  *      PROPOSE, PREPARE and COMMIT and the round finalizes.
  *   5. The response reaches the indexer by the route the request's era names,
  *      read from the hubs' own era predicate. In the chain-response era (regtest
- *      from height 0, mainnet from BTC 981500, testnet from 166300) the leader
+ *      from height 0 and testnet from 166300; mainnet is unarmed) the leader
  *      broadcasts an ATTEST v7 through the publisher hook and the next block binds
  *      it. That hook is a recording BTC sender standing in for a BTC-declaring
  *      operator signer, which the hub's production wiring does not supply at 1.0.2,
