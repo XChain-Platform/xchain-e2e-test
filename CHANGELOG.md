@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.5] - 2026-12-17
+
+### Changed
+
+- The suite expects Bitcoin chain-era attestation responses to be unarmed on mainnet.
+
 ## [1.0.4] - 2026-12-15
 
 ### Changed
