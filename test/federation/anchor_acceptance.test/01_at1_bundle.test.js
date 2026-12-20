@@ -177,7 +177,7 @@ function assertDogeSection(sections, cp){
 // Archive leg: decompresses to the synthetic match + both capability sets.
 function assertArchiveRow(r1, arcVersion){
     assert.strictEqual(String(r1.status), 'valid',
-        'archive v' + arcVersion + ' verified against the mirrored oracle_publish set');
+        'archive v' + arcVersion + ' verified against the mirrored publish set (got ' + r1.status + ')');
     const archive = JSON.parse(zlib.gunzipSync(Buffer.from(String(r1.archive_b64), 'base64url')).toString('utf8'));
     assert.strictEqual(archive.matches.length, 1);
     assert.strictEqual(archive.matches[0].match_id, S.matchId);

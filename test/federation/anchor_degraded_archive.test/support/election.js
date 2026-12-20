@@ -16,14 +16,15 @@ const { S, N, sleep } = require('./state');
 // that shared helper is another row's surface, so the walk lives here:
 //   ANCHOR|1|CHAIN|NETWORK|BLOCK_INDEX|BLOCK_HASH|LEDGER_HASH|ACTIONS_HASH
 //         |CONTRACT_HASH|CHECKPOINT_SEQ|SNAPSHOT_BLOCK|MATCH_BATCH_SEQ
-//         |MATCH_COUNT|CRC|TOTAL_CHUNKS|CHUNK0|SIG_COUNT|PUBKEY|SIG|...
+//         |MATCH_COUNT|CRC|TOTAL_CHUNKS|[BODY_SHA256]|CHUNK0|SIG_COUNT|PUBKEY|SIG|...
 //         |PUBLISHER|ATTEST_SIG_COUNT|APUBKEY|ASIG|...
 // (StateAnchorPublisher.publishArchive builds it; xchain-indexer anchor/index.js
-// formats[1] reads it back at the same offsets.)
+// formats[1] reads it back at the same offsets.) The body digest is optional: a
+// 64-hex token after TOTAL_CHUNKS marks it, the same width rule the indexer applies.
 function parseArchiveHead(payload){
     const f = String(payload).split('|');
     if (f[0] !== 'ANCHOR' || f[1] !== '1') return null;
-    const SIG_COUNT_INDEX = 16;
+    const SIG_COUNT_INDEX = /^[0-9a-f]{64}$/.test(String(f[15] || '')) ? 17 : 16;
     const sigCount = Number(f[SIG_COUNT_INDEX]);
     if (!Number.isInteger(sigCount) || sigCount < 0)
         throw new Error('ANCHOR v1 has a non-numeric SIG_COUNT');

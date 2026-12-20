@@ -18,7 +18,9 @@ const { S, indexerQuery, signedSyntheticCheckpoint, insertCheckpoint } = require
 // ANCHOR handler verifies signatures as 'valid' rather than 'unverified'.
 async function mirrorIndexerCapabilities(snapBlock){
     const pubkey = S.identity.getPubkeyHex().toLowerCase();
-    for (const cap of ['oracle_publish', 'cross_chain']) {
+    // archive_publish is the set the indexer verifies an archive head against once
+    // the stake and rollcall-presence gates are active at the snapshot block.
+    for (const cap of ['oracle_publish', 'archive_publish', 'cross_chain']) {
         // The indexer verify is stake-weighted on regtest (activates at
         // genesis) and tallies by DISTINCT source; a blank source FAILS CLOSED.
         // Seed a non-blank source (the validator's own key = its staking source)
@@ -31,7 +33,7 @@ async function mirrorIndexerCapabilities(snapBlock){
     const seeded = await indexerQuery(
         'SELECT capability FROM capability_snapshots WHERE snapshot_block = ?', [snapBlock]);
     console.log('    seeded capability rows @ ' + snapBlock + ': ' + JSON.stringify(seeded.map(r => r.capability)));
-    assert.strictEqual(seeded.length, 2, 'capability snapshot rows readable at snapshot block ' + snapBlock);
+    assert.strictEqual(seeded.length, 3, 'capability snapshot rows readable at snapshot block ' + snapBlock);
 }
 
 // The test needs BTC/LTC/DOGE checkpoints PENDING at one snapshot block. This

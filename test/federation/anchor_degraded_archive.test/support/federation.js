@@ -99,8 +99,10 @@ async function seedIndexerCapabilities(){
     // deliver in a hub-connected deployment) so the ANCHOR handler verifies as
     // 'valid' rather than 'unverified'. BOTH validators, each its own non-blank
     // source: the regtest tally is stake-weighted at genesis and dedupes by
-    // DISTINCT source, so a blank one fails closed (WI-1).
-    for (const cap of ['oracle_publish', 'cross_chain']) {
+    // DISTINCT source, so a blank one fails closed (WI-1). archive_publish is the
+    // set the indexer verifies the v1 head against once the stake and
+    // rollcall-presence gates are active at the snapshot block.
+    for (const cap of ['oracle_publish', 'archive_publish', 'cross_chain']) {
         for (const pk of S.pubkeys) {
             await indexerQuery(
                 'INSERT INTO capability_snapshots (snapshot_block, capability, signing_pubkey, amount, source) VALUES (?, ?, ?, ?, ?) ' +
@@ -110,8 +112,8 @@ async function seedIndexerCapabilities(){
     }
     const seeded = await indexerQuery(
         'SELECT capability, signing_pubkey FROM capability_snapshots WHERE snapshot_block = ?', [S.snapshotBlock]);
-    assert.strictEqual(seeded.length, 2 * N,
-        'both validators are in both capability sets at snapshot block ' + S.snapshotBlock);
+    assert.strictEqual(seeded.length, 3 * N,
+        'both validators are in every capability set at snapshot block ' + S.snapshotBlock);
 }
 
 // The SAME rows in each hub's OWN capability_snapshots.
