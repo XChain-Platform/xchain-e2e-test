@@ -76,22 +76,29 @@ async function assertQuarantineAndStamp(){
         'quarantined bridge row stays unstamped');
 }
 
-function assertSdkSections(payload, rowRoot){
+// Each section's verdict from the SDK light client, with this hub as the sole weight-1 signer.
+function sdkSectionVerdicts(payload){
     const { light } = sdkModules();
-    const parsed = light.parseAnchorV3(payload);
-    assert.strictEqual(Number(parsed.archive_count), 2, 'SDK parses row-root archive form 2');
-    assert.strictEqual(String(parsed.archive.row_root), rowRoot, 'SDK sees the signed row root');
     const validators = [{
         pubkey: S.identity.getPubkeyHex().toLowerCase(),
         source: S.identity.getPubkeyHex().toLowerCase(), weight: '1'
     }];
-    for(const section of parsed.sections){
+    return light.parseAnchorV3(payload).sections.map((section) => {
         const checkpoint = light.anchorBundleSection(payload, section.chain);
         const result = light.verifyAnchoredCheckpoint({
             checkpoint, validators, confirmations: 1000, minDepth: 1, network: 'regtest'
         });
-        assert.strictEqual(result.verified, true,
-            section.chain + ' section verifies in the SDK light client: ' + result.reason);
+        return { chain: section.chain, verified: result.verified, reason: result.reason };
+    });
+}
+
+function assertSdkSections(payload, rowRoot){
+    const parsed = sdkModules().light.parseAnchorV3(payload);
+    assert.strictEqual(Number(parsed.archive_count), 2, 'SDK parses row-root archive form 2');
+    assert.strictEqual(String(parsed.archive.row_root), rowRoot, 'SDK sees the signed row root');
+    for(const verdict of sdkSectionVerdicts(payload)){
+        assert.strictEqual(verdict.verified, true,
+            verdict.chain + ' section verifies in the SDK light client: ' + verdict.reason);
     }
 }
 
@@ -129,9 +136,13 @@ async function assertIndexerVerdict(txid, expectedSections){
         'indexer stores every checkpoint section and one row-root archive row');
     const statuses = rows.map((row) => String(row.status));
     // A quorum verdict names no signer set, so a failure carries the set the indexer weighed.
-    const set = statuses.every((status) => status === 'valid') ? [] : await venue.publishSetAt(S.snapshotBlock);
+    const failed = !statuses.every((status) => status === 'valid');
+    const set = failed ? await venue.publishSetAt(S.snapshotBlock) : [];
+    const sdk = failed ? sdkSectionVerdicts(S.broadcasts[0].payload) : [];
+    if(failed) console.log('row-root wire refused by the indexer: ' + S.broadcasts[0].payload);
     assert.deepStrictEqual(statuses, Array(rows.length).fill('valid'),
-        'indexer marks the complete v3 action valid; publish set at ' + S.snapshotBlock + ': ' + JSON.stringify(set));
+        'indexer marks the complete v3 action valid; publish set at ' + S.snapshotBlock + ': ' +
+        JSON.stringify(set) + '; SDK section verdicts: ' + JSON.stringify(sdk));
     const archive = rows.find((row) => row.row_root != null);
     assert.ok(archive, 'indexer exposes the form-2 archive row');
     return archive;

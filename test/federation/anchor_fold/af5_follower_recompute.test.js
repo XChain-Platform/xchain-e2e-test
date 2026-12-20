@@ -178,7 +178,7 @@ async function recomputeAndCosign(){
     assert.ok(signingSet.some((validator) => String(validator.pubkey).toLowerCase() === followerPubkey),
         'follower belongs to the oracle_publish archive signing set at snapshot block 240');
     const decoded = follower.decodeArchiveProposal(proposerArchive);
-    assert.ok(decoded && await follower.verifyArchiveAgainstLocal(decoded, Number(mine.snapshot_block)),
+    assert.ok(decoded && await follower.verifyArchiveAgainstLocal(decoded, Number(mine.snapshot_block), mine.network),
         'follower verifies the proposer archive against its local checkpoint and capability rows');
 
     // The co-sign path refuses silently, so each of its remaining gates is checked here
