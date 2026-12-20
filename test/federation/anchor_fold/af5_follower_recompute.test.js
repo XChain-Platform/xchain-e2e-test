@@ -154,6 +154,12 @@ function followerFields(round){
     };
 }
 
+// The bundle verdict normally supplies the sender's election admission; this test drives the
+// archive leg alone, so it admits the proposer the way that verdict does.
+async function followerCoSign(request){
+    return follower.coSignFoldArchiveRequest(request, true);
+}
+
 async function recomputeAndCosign(){
     const proposerRows = await proposer.db.getStateCheckpointByNetwork('regtest');
     const followerRows = await follower.db.getStateCheckpointByNetwork('regtest');
@@ -204,7 +210,7 @@ async function recomputeAndCosign(){
     assert.ok(ValidatorIdentity.verify(localCanonical, String(proposerArchive.sig || ''), request.data.sig_pubkey),
         'proposer archive signature verifies against the follower local canonical');
 
-    const signed = await follower.coSignFoldArchiveRequest(request);
+    const signed = await followerCoSign(request);
     assert.ok(signed && signed.reply.archive_sig, 'follower returned an archive co-signature');
     assert.ok(ValidatorIdentity.verify(proposerCanonical, signed.reply.archive_sig, followerPubkey),
         'follower co-signature verifies against the proposer canonical');

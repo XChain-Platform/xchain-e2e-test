@@ -51,7 +51,23 @@ async function mirrorRootForReadApis(rowRoot){
 
     assert.ok(STANDING_HUB_DB.user && STANDING_HUB_DB.password,
         'standing hub DB credentials are required to exercise the hub read API');
-    const connection = await mariadb.createConnection(STANDING_HUB_DB);
+    await copyIntoSchema(STANDING_HUB_DB, byTable);
+    // A self-synced explorer reads its own <indexer DB>_HubMirror schema, filled from the standing
+    // hub's stream, which never carries this in-process hub's rows. A co-located rail has none.
+    const explorerMirror = Object.assign({}, STANDING_HUB_DB, {
+        database: process.env.ANCHOR_ROW_ROOT_EXPLORER_MIRROR_DB || indexerDatabase.dbName + '_HubMirror'
+    });
+    await copyIntoSchema(explorerMirror, byTable, true);
+}
+
+async function copyIntoSchema(target, byTable, optional = false){
+    let connection;
+    try {
+        connection = await mariadb.createConnection(target);
+    } catch(error){
+        if(optional && error && error.code === 'ER_BAD_DB_ERROR') return;
+        throw error;
+    }
     try {
         for(const table of TABLES){
             await copyRows(byTable[table], (sql, params) => connection.query(sql, params), table);
