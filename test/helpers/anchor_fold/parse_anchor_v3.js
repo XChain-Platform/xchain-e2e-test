@@ -73,18 +73,8 @@ function readSection(fields, start, sectionIndex, sectionsLeft){
     };
 }
 
-function readArchive(fields, start, sectionCount){
-    const archiveCount = integer(fields, start, 'ARCHIVE_COUNT');
-    // Limit folded wires to the zero-or-one archive grammar.
-    if(archiveCount > 1) throw new Error('ANCHOR v3 invalid ARCHIVE_COUNT');
-    if(archiveCount === 0) return { archiveCount, archive: null, next: start + 1 };
-
-    const wrapperSectionIndex = integer(fields, start + 1, 'WRAPPER_SECTION_INDEX');
-    // Bind an archive only to a section carried by this wire.
-    if(wrapperSectionIndex >= sectionCount)
-        throw new Error('ANCHOR v3 invalid WRAPPER_SECTION_INDEX');
+function readLegacyArchive(fields, start, wrapperSectionIndex){
     return {
-        archiveCount,
         archive: {
             wrapperSectionIndex,
             matchBatchSeq: integer(fields, start + 2, 'MATCH_BATCH_SEQ'),
@@ -95,6 +85,40 @@ function readArchive(fields, start, sectionCount){
         },
         next: start + 7
     };
+}
+
+function readRowRootArchive(fields, start, wrapperSectionIndex){
+    const rowCount = integer(fields, start + 3, 'ROW_COUNT');
+    const matchCount = integer(fields, start + 4, 'MATCH_COUNT');
+    if(rowCount < 1 || matchCount > rowCount)
+        throw new Error('ANCHOR v3 invalid ROW_COUNT');
+    const rowRoot = token(fields, start + 5, 'ROW_ROOT');
+    if(!/^[0-9a-f]{64}$/.test(rowRoot))
+        throw new Error('ANCHOR v3 invalid ROW_ROOT');
+    return {
+        archive: {
+            wrapperSectionIndex,
+            matchBatchSeq: integer(fields, start + 2, 'MATCH_BATCH_SEQ'),
+            rowCount, matchCount, rowRoot
+        },
+        next: start + 6
+    };
+}
+
+function readArchive(fields, start, sectionCount){
+    const archiveCount = integer(fields, start, 'ARCHIVE_COUNT');
+    // The token is a form discriminator: zero means none, one is legacy, two is a row root.
+    if(archiveCount > 2) throw new Error('ANCHOR v3 invalid ARCHIVE_COUNT');
+    if(archiveCount === 0) return { archiveCount, archive: null, next: start + 1 };
+
+    const wrapperSectionIndex = integer(fields, start + 1, 'WRAPPER_SECTION_INDEX');
+    // Bind an archive only to a section carried by this wire.
+    if(wrapperSectionIndex >= sectionCount)
+        throw new Error('ANCHOR v3 invalid WRAPPER_SECTION_INDEX');
+    const parsed = archiveCount === 1
+        ? readLegacyArchive(fields, start, wrapperSectionIndex)
+        : readRowRootArchive(fields, start, wrapperSectionIndex);
+    return { archiveCount, archive: parsed.archive, next: parsed.next };
 }
 
 function readTail(fields, start){

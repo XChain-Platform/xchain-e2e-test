@@ -38,6 +38,16 @@ function v3Payload(withArchive){
     return parts.join(PIPE);
 }
 
+function rowRootPayload(overrides){
+    const root = Object.assign({ rowCount: 3, matchCount: 1, rowRoot: 'ab'.repeat(32) }, overrides);
+    return [
+        'ANCHOR', 3, 'regtest', 72, 1,
+        ...section('BTC', 100, [{ pubkey: 'btc-key', sig: 'btc-sig' }]),
+        2, 0, 9, root.rowCount, root.matchCount, root.rowRoot,
+        'publisher-key', 1, 'attest-key', 'attest-sig'
+    ].join(PIPE);
+}
+
 describe('parseAnchorV3', function () {
     it('reads two sections and the folded archive', function () {
         const parsed = parseAnchorV3(v3Payload(true));
@@ -78,6 +88,25 @@ describe('parseAnchorV3', function () {
         ]);
     });
 
+    it('reads a row-root archive without consuming publisher fields', function () {
+        const parsed = parseAnchorV3(rowRootPayload());
+        assert.strictEqual(parsed.archiveCount, 2);
+        assert.deepStrictEqual(parsed.archive, {
+            wrapperSectionIndex: 0, matchBatchSeq: 9, rowCount: 3,
+            matchCount: 1, rowRoot: 'ab'.repeat(32)
+        });
+        assert.strictEqual(parsed.publisher, 'publisher-key');
+        assert.deepStrictEqual(parsed.attestSigs, [
+            { pubkey: 'attest-key', sig: 'attest-sig' }
+        ]);
+    });
+
+    it('rejects malformed row-root archive fields', function () {
+        assert.throws(() => parseAnchorV3(rowRootPayload({ rowCount: 0 })), /ROW_COUNT/);
+        assert.throws(() => parseAnchorV3(rowRootPayload({ rowCount: 1, matchCount: 2 })), /ROW_COUNT/);
+        assert.throws(() => parseAnchorV3(rowRootPayload({ rowRoot: 'AB'.repeat(32) })), /ROW_ROOT/);
+    });
+
     it('returns null for an ANCHOR v0 payload', function () {
         assert.strictEqual(parseAnchorV3(v3Payload(false).replace('ANCHOR|3|', 'ANCHOR|0|')), null);
     });
@@ -95,7 +124,7 @@ describe('parseAnchorV3', function () {
             /ARCHIVE_B64/);
 
         const invalidArchiveCount = v3Payload(false).split(PIPE);
-        invalidArchiveCount[invalidArchiveCount.indexOf('publisher-key') - 1] = '2';
+        invalidArchiveCount[invalidArchiveCount.indexOf('publisher-key') - 1] = '3';
         assert.throws(() => parseAnchorV3(invalidArchiveCount.join(PIPE)), /ARCHIVE_COUNT/);
 
         const invalidAttestCount = v3Payload(false).split(PIPE);

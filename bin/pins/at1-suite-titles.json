@@ -2869,12 +2869,19 @@
       "4c515de970179da5da59f83fc6bc6e9b7a1a67700d6a49cd0e53c7a829c3ce91",
       "b816e17592a20fae0f2fd5884600fa42884ecdb0105517e8e67f2c49cae1e8d8"
     ],
-    "92ccb1e4db7606cd": [
+    "066f09558e130f06": [
       "3f476118e975b668ce1305f38ba6fd1848a2410c10695271d06e408ec80ec78c",
       "7cad13a9133d4919c7363532403d51de22aaf16c5193ba25aba5d4ab7be48e28",
+      "3cb00949deb678cfb227db119125d2175783815c65467462db479ce8009e7597",
       "f3c7460ed7b59ea61eacaacf35a0f4dc5cea5be3c9511491c3a31fb05d3b1603",
       "7a3766c7d28b1a61e25d9525528343945640c0d50f32a3e088607c634c74efb5",
+      "daccfc3b270dab061714f20f8f5145eca320435b3a3c4d6e199bcb05cfbabe21",
       "c25df2dba85210131ec5934a27caf612886f6605a07a30c433f1e166f21b8f90"
+    ],
+    "745aececeb0e57f7": [
+      "933e8292becf7b7fbb44a50fdaca350fe20154d5827a899c8403e993448bb9b7",
+      "78300908723688563ba194ac388d9f49f601602cff2901cbf4c979cd754c6b8b",
+      "17c083e80fd748e499ba532809bd46e1801097b2c32ae343f809c8f40eb84d5b"
     ],
     "937bd84108209f4c": [
       "bf22961b31fb4d81425b99ea46b42a69fb089b27f02f81b5cab5311681125ad3",
@@ -5340,8 +5347,8 @@
       "notRun": "drives a live rail"
     },
     "test:unit": {
-      "fileCount": 328,
-      "titleCount": 3653,
+      "fileCount": 329,
+      "titleCount": 3658,
       "files": {
         "test/unit/actions/attestation_cap_suites_drift.test.js": "fe19207fdccb77f4",
         "test/unit/actions/batch_issuance_fee_fixture_lazy_helpers.test.js": "1409486175df4564",
@@ -5389,10 +5396,11 @@
         "test/unit/helpers/anchor_fold/falsify.test.js": "256fa8cc248593b8",
         "test/unit/helpers/anchor_fold/indexer_pool.test.js": "651ce13fcd6579c9",
         "test/unit/helpers/anchor_fold/normalize_digest_rows.test.js": "b9047fcefcfac3e1",
-        "test/unit/helpers/anchor_fold/parse_anchor_v3.test.js": "92ccb1e4db7606cd",
+        "test/unit/helpers/anchor_fold/parse_anchor_v3.test.js": "066f09558e130f06",
         "test/unit/helpers/anchor_fold/run_driver_report.test.js": "1811aca00a51cc77",
         "test/unit/helpers/anchor_fold/seed_unarmed_anchors.test.js": "1ef44e29205e3a00",
         "test/unit/helpers/anchor_fold/select_v3_broadcast.test.js": "c50f2c22505a439a",
+        "test/unit/helpers/anchor_row_root.test.js": "745aececeb0e57f7",
         "test/unit/helpers/attestMirrorVenue.test.js": "2ff63146b9dd0deb",
         "test/unit/helpers/attestMirrorVenue_chain_only.test.js": "80f07a7442ca5936",
         "test/unit/helpers/attest_response_delivery.test.js": "29da3334e04c3a30",
