@@ -116,6 +116,13 @@ async function sourceProof(base, rowsPath, proofPath, headers){
     return proofInput(proofDocument, selected);
 }
 
+// The explorer keys a coin by network, as envelopeHelper.coinPrefix does: R on regtest, T on testnet.
+function explorerCoin(){
+    if(NETWORK === 'regtest') return 'RDOGE';
+    if(NETWORK === 'testnet' || NETWORK === 'testnet4') return 'TDOGE';
+    return 'DOGE';
+}
+
 async function assertHubAndExplorerProofs(rowRoot){
     await mirrorRootForReadApis(rowRoot);
     const hubBase = origin(SERVICE_ENDPOINTS.hubHost, SERVICE_ENDPOINTS.hubPort);
@@ -124,9 +131,10 @@ async function assertHubAndExplorerProofs(rowRoot){
     const hub = await sourceProof(hubBase,
         '/anchor/rows/regtest/' + encodedRoot,
         '/anchor/rows/regtest/' + encodedRoot + '/proof/', hubHeaders());
+    const coin = explorerCoin();
     const explorer = await sourceProof(explorerBase,
-        '/DOGE/api/anchor_rows/regtest/' + encodedRoot,
-        '/DOGE/api/proof/anchor-row/regtest/' + encodedRoot + '/', {});
+        '/' + coin + '/api/anchor_rows/regtest/' + encodedRoot,
+        '/' + coin + '/api/proof/anchor-row/regtest/' + encodedRoot + '/', {});
     assert.strictEqual(hub.rowRoot, explorer.rowRoot, 'hub and explorer prove the same root');
 }
 
