@@ -135,14 +135,33 @@ async function stopHubs(){
     else process.env[FOLD_ENV] = priorFoldEnv;
 }
 
+// The hub issues a request only for a round whose wrapper slot it claimed, so the proposer
+// finalizes first, as the publisher does before sending.
+async function proposerRequest(round){
+    assert.ok(await proposer.finalizeFoldArchiveSection(round), 'proposer claimed the wrapper slot');
+    const request = proposer.foldArchiveRequest(round);
+    assert.ok(request, 'proposer issued the archive request');
+    return request;
+}
+
+// The follower's own recomputation, read off its round: claiming its slot here would pre-empt
+// the co-sign claim this test checks from pre-round state.
+function followerFields(round){
+    return {
+        ...(round.body_sha256 != null ? { body_sha256: round.body_sha256 } : {}),
+        wrapper_section_index: round.wrapperSectionIndex, batch_seq: round.batchSeq,
+        match_count: round.count, batch_crc32: round.crc, total_chunks: round.chunks.length
+    };
+}
+
 async function recomputeAndCosign(){
     const proposerRows = await proposer.db.getStateCheckpointByNetwork('regtest');
     const followerRows = await follower.db.getStateCheckpointByNetwork('regtest');
     const proposerRound = await proposer.buildFoldArchiveSection(proposerRows, 'regtest');
     const followerRound = await follower.buildFoldArchiveSection(followerRows, 'regtest');
     assert.ok(proposerRound && followerRound, 'both hubs built the folded archive from held state');
-    const proposerArchive = proposer.foldArchiveRequest(proposerRound);
-    const followerArchive = follower.foldArchiveRequest(followerRound);
+    const proposerArchive = await proposerRequest(proposerRound);
+    const followerArchive = followerFields(followerRound);
     assert.strictEqual(followerArchive.total_chunks, proposerArchive.total_chunks,
         'follower recomputed the proposer TOTAL_CHUNKS');
 
@@ -178,7 +197,8 @@ async function recomputeAndCosign(){
     assert.strictEqual(Number(nextSeq), Number(proposerArchive.batch_seq),
         'follower next batch seq matches the proposer archive batch seq');
     const localCanonical = foldArchiveCanonical(local[0], Number(proposerArchive.batch_seq),
-        Number(proposerArchive.match_count), String(proposerArchive.batch_crc32), Number(proposerArchive.total_chunks));
+        Number(proposerArchive.match_count), String(proposerArchive.batch_crc32), Number(proposerArchive.total_chunks),
+        proposerArchive.body_sha256);
     assert.strictEqual(localCanonical, proposerRound.canonical,
         'follower local archive canonical matches the proposer round canonical');
     assert.ok(ValidatorIdentity.verify(localCanonical, String(proposerArchive.sig || ''), request.data.sig_pubkey),

@@ -127,8 +127,11 @@ async function assertIndexerVerdict(txid, expectedSections){
     const rows = await venue.indexedCycle(txid);
     assert.strictEqual(rows.length, expectedSections + 1,
         'indexer stores every checkpoint section and one row-root archive row');
-    assert.deepStrictEqual(rows.map((row) => String(row.status)),
-        Array(rows.length).fill('valid'), 'indexer marks the complete v3 action valid');
+    const statuses = rows.map((row) => String(row.status));
+    // A quorum verdict names no signer set, so a failure carries the set the indexer weighed.
+    const set = statuses.every((status) => status === 'valid') ? [] : await venue.publishSetAt(S.snapshotBlock);
+    assert.deepStrictEqual(statuses, Array(rows.length).fill('valid'),
+        'indexer marks the complete v3 action valid; publish set at ' + S.snapshotBlock + ': ' + JSON.stringify(set));
     const archive = rows.find((row) => row.row_root != null);
     assert.ok(archive, 'indexer exposes the form-2 archive row');
     return archive;

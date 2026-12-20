@@ -23,7 +23,7 @@ function section(chain, blockIndex, sigs){
     ];
 }
 
-function v3Payload(withArchive){
+function v3Payload(withArchive, bodySha256){
     const parts = [
         'ANCHOR', 3, 'regtest', 72, 2,
         ...section('BTC', 100, [{ pubkey: 'btc-key', sig: 'btc-sig' }]),
@@ -33,7 +33,7 @@ function v3Payload(withArchive){
         ]),
         withArchive ? 1 : 0
     ];
-    if(withArchive) parts.push(1, 9, 4, 'a1b2c3d4', 3, 'archive-data');
+    if(withArchive) parts.push(1, 9, 4, 'a1b2c3d4', 3, ...(bodySha256 ? [bodySha256] : []), 'archive-data');
     parts.push('publisher-key', 1, 'attest-key', 'attest-sig');
     return parts.join(PIPE);
 }
@@ -70,6 +70,20 @@ describe('parseAnchorV3', function () {
         assert.deepStrictEqual(parsed.archive, {
             wrapperSectionIndex: 1, matchBatchSeq: 9, matchCount: 4,
             batchCrc32: 'a1b2c3d4', totalChunks: 3, archiveB64: 'archive-data'
+        });
+        assert.strictEqual(parsed.publisher, 'publisher-key');
+        assert.deepStrictEqual(parsed.attestSigs, [
+            { pubkey: 'attest-key', sig: 'attest-sig' }
+        ]);
+    });
+
+    it('reads a legacy archive that carries the signed body digest', function () {
+        const digest = 'cd'.repeat(32);
+        const parsed = parseAnchorV3(v3Payload(true, digest));
+        assert.strictEqual(parsed.archiveCount, 1);
+        assert.deepStrictEqual(parsed.archive, {
+            wrapperSectionIndex: 1, matchBatchSeq: 9, matchCount: 4, batchCrc32: 'a1b2c3d4',
+            totalChunks: 3, bodySha256: digest, archiveB64: 'archive-data'
         });
         assert.strictEqual(parsed.publisher, 'publisher-key');
         assert.deepStrictEqual(parsed.attestSigs, [

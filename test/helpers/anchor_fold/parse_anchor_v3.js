@@ -73,18 +73,20 @@ function readSection(fields, start, sectionIndex, sectionsLeft){
     };
 }
 
+// The body digest is optional: a 64-hex token after TOTAL_CHUNKS marks the digest form,
+// the same width rule the indexer's v3 wire splitter applies.
 function readLegacyArchive(fields, start, wrapperSectionIndex){
-    return {
-        archive: {
-            wrapperSectionIndex,
-            matchBatchSeq: integer(fields, start + 2, 'MATCH_BATCH_SEQ'),
-            matchCount: integer(fields, start + 3, 'MATCH_COUNT'),
-            batchCrc32: token(fields, start + 4, 'BATCH_CRC32'),
-            totalChunks: integer(fields, start + 5, 'TOTAL_CHUNKS'),
-            archiveB64: token(fields, start + 6, 'ARCHIVE_B64')
-        },
-        next: start + 7
+    const digested = /^[0-9a-f]{64}$/.test(String(fields[start + 6] || ''));
+    const archive = {
+        wrapperSectionIndex,
+        matchBatchSeq: integer(fields, start + 2, 'MATCH_BATCH_SEQ'),
+        matchCount: integer(fields, start + 3, 'MATCH_COUNT'),
+        batchCrc32: token(fields, start + 4, 'BATCH_CRC32'),
+        totalChunks: integer(fields, start + 5, 'TOTAL_CHUNKS')
     };
+    if(digested) archive.bodySha256 = fields[start + 6];
+    archive.archiveB64 = token(fields, start + (digested ? 7 : 6), 'ARCHIVE_B64');
+    return { archive, next: start + (digested ? 8 : 7) };
 }
 
 function readRowRootArchive(fields, start, wrapperSectionIndex){

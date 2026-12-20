@@ -245,8 +245,13 @@ async function createCheckpointSet(){
         );
         return Number(result[0].sequence);
     }));
+    // The hub's own DOGE checkpoint takes seq = snapshot block, and a fresh rail anchors seqs that
+    // track recent blocks, so the indexer's next seq can land on it (uq_chain_seq). Stay above both.
+    const dogeSequence = Math.max(sequences[1], Number(doge.checkpoint_seq) + 1);
+    console.log('row-root checkpoint seqs: hub DOGE ' + doge.checkpoint_seq + ', indexer next DOGE ' +
+        sequences[1] + ', fixture DOGE ' + dogeSequence + ', fixture BTC ' + sequences[0]);
     await insertCheckpoint(signedCheckpoint('BTC', sequences[0], Number(doge.snapshot_block)));
-    await insertCheckpoint(signedCheckpoint('DOGE', sequences[1], Number(doge.snapshot_block)));
+    await insertCheckpoint(signedCheckpoint('DOGE', dogeSequence, Number(doge.snapshot_block)));
 }
 
 async function seedCapabilities(){
@@ -324,8 +329,18 @@ async function indexedCycle(txid){
     return [];
 }
 
+async function publishSetAt(snapshotBlock){
+    const rows = await indexerQuery(
+        'SELECT capability, signing_pubkey, source, amount FROM capability_snapshots ' +
+        "WHERE snapshot_block = ? AND capability IN ('oracle_publish', 'archive_publish') " +
+        'ORDER BY capability, signing_pubkey, source', [snapshotBlock]
+    );
+    return rows.map((row) => [row.capability, String(row.signing_pubkey).slice(0, 12),
+        String(row.source).slice(0, 16), String(row.amount)]);
+}
+
 module.exports = {
     startVenue, startHub, stopHub, stopVenue, settleVenue, createCheckpointSet,
-    seedCapabilities, seedBridgeRows, indexedCycle
+    seedCapabilities, seedBridgeRows, indexedCycle, publishSetAt
 };
 

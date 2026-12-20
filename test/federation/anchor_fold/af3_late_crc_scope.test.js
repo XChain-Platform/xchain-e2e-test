@@ -111,14 +111,18 @@ async function settleTracker(){
     assert.ok(status && status.ready, 'the UTXO tracker settled after the ANCHOR broadcast');
 }
 
+// The archive wrapper section verifies against archive_publish once the stake and
+// rollcall-presence gates are live, and the other sections against oracle_publish.
 async function seedCapabilityRows(){
     const pubkey = identity.getPubkeyHex().toLowerCase();
-    await indexerQuery(
-        'INSERT INTO capability_snapshots ' +
-        '(snapshot_block, capability, signing_pubkey, amount, source) VALUES (?, ?, ?, ?, ?) ' +
-        'ON DUPLICATE KEY UPDATE amount = VALUES(amount), source = VALUES(source)',
-        [SNAPSHOT_BLOCK, 'oracle_publish', pubkey, '1000', pubkey]
-    );
+    for(const capability of ['oracle_publish', 'archive_publish']){
+        await indexerQuery(
+            'INSERT INTO capability_snapshots ' +
+            '(snapshot_block, capability, signing_pubkey, amount, source) VALUES (?, ?, ?, ?, ?) ' +
+            'ON DUPLICATE KEY UPDATE amount = VALUES(amount), source = VALUES(source)',
+            [SNAPSHOT_BLOCK, capability, pubkey, '1000', pubkey]
+        );
+    }
 }
 
 async function readSequenceBases(){

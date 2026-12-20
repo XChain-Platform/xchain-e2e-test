@@ -230,7 +230,7 @@ async function stopHub(){
         const pubkey = identity.getPubkeyHex().toLowerCase();
         await indexerQuery(
             "DELETE FROM capability_snapshots WHERE snapshot_block = ? AND signing_pubkey = ? " +
-            "AND capability IN ('oracle_publish', 'cross_chain')",
+            "AND capability IN ('oracle_publish', 'archive_publish', 'cross_chain')",
             [snapshotBlock, pubkey]
         );
     }
@@ -269,11 +269,15 @@ async function createCheckpointSet(){
 
 async function seedCapabilities(snapshotBlock){
     const pubkey = identity.getPubkeyHex().toLowerCase();
-    await indexerQuery(
-        'INSERT INTO capability_snapshots (snapshot_block, capability, signing_pubkey, amount, source) ' +
-        'VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE amount = VALUES(amount), source = VALUES(source)',
-        [snapshotBlock, 'oracle_publish', pubkey, '1', pubkey]
-    );
+    // The archive wrapper section verifies against archive_publish once the stake and
+    // rollcall-presence gates are live, and the other sections against oracle_publish.
+    for(const capability of ['oracle_publish', 'archive_publish']){
+        await indexerQuery(
+            'INSERT INTO capability_snapshots (snapshot_block, capability, signing_pubkey, amount, source) ' +
+            'VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE amount = VALUES(amount), source = VALUES(source)',
+            [snapshotBlock, capability, pubkey, '1', pubkey]
+        );
+    }
     for(const capability of ['oracle_publish', 'cross_chain']){
         await hub.db.doQuery(
             'INSERT IGNORE INTO capability_snapshots ' +
@@ -342,7 +346,9 @@ async function acceptFoldedCycle(){
         'SELECT COALESCE(MAX(checkpoint_seq), -1) + 1 AS sequence FROM anchor_actions ' +
         "WHERE chain = 'DOGE' AND network = 'regtest'"
     );
-    await insertCheckpoint(signedCheckpoint('DOGE', Number(prior[0].sequence), snapshotBlock));
+    // Stay above the hub's own DOGE checkpoint (seq = snapshot block) as well (uq_chain_seq).
+    const dogeSequence = Math.max(Number(prior[0].sequence), Number(doge.checkpoint_seq) + 1);
+    await insertCheckpoint(signedCheckpoint('DOGE', dogeSequence, snapshotBlock));
     await seedCapabilities(snapshotBlock);
     await insertPendingArchive(snapshotBlock);
     const checkpointRows = await hub.db.doQuery(
