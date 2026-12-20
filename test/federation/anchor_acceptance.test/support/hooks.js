@@ -16,6 +16,7 @@ const { MultiValidatorHub, ValidatorIdentity, loadHubModule } = require('../../.
 const { startDisposableHubDb } = require('../../../helpers/disposableHubDb');
 const { seedWeightSnapshot }   = require('../../../helpers/seededWeightSnapshot');
 const { skipOrRequire }        = require('../../../helpers/federationGuards');
+const { pinMeshSignerSet }     = require('../../../helpers/flag_days/snapshot_block');
 const { HUB_DB_PORT, HUB_DB_NAME, SNAPSHOT_BLOCK, S, indexerQuery } = require('./state');
 const { stageProductionSigner } = require('./signer');
 
@@ -65,6 +66,9 @@ async function bootHub(){
         dbNamePrefix: 'XChain_DOGE_Regtest_ANCHOR_' + process.pid + '_'
     });
     await S.mvh.start();
+    // The venue's chain signer set seats its own stakers, not this generated key, and
+    // an unseated hub holds every authored message as an observer.
+    pinMeshSignerSet(S.mvh);
     S.hub      = S.mvh.hubs[0];
     S.identity = new ValidatorIdentity(S.mvh.identities[0].privkeyHex);
     // The hub's OWN canonical builder, so the synthetic BTC/LTC sections are

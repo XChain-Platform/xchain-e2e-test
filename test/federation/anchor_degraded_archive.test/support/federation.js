@@ -16,6 +16,7 @@ const { seedWeightSnapshot } = require('../../../helpers/seededWeightSnapshot');
 const { S, N, SNAPSHOT_BLOCK_BASE, ROUND_TIMEOUT_MS } = require('./state');
 const { indexerQuery, allHubs } = require('./db');
 const { waitForPeering } = require('./waits');
+const { pinMeshSignerSet } = require('../../../helpers/flag_days/snapshot_block');
 
 // A fresh two-hub federation: its own snapshot block, its own databases, its own
 // capability seed.
@@ -35,6 +36,9 @@ async function startHubs(){
         dbNamePrefix: 'XChain_DOGE_Regtest_DEGARC_' + process.pid + '_' + S.federationCount + '_'
     });
     await S.mvh.start();
+    // The venue's chain signer set seats its own stakers, not these generated keys, and
+    // an unseated hub holds every authored message as an observer.
+    pinMeshSignerSet(S.mvh);
     S.identities = S.mvh.identities.map(id => new ValidatorIdentity(id.privkeyHex));
     S.pubkeys    = S.mvh.getPubkeys().map(p => p.toLowerCase());
 

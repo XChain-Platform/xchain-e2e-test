@@ -14,6 +14,7 @@ const { makeSdk }    = require('../../../sdk/helpers/sdkHelper');
 const { wifEncodeFor } = require('./wif');
 const { MultiValidatorHub, loadHubModule } = require('../../../helpers/multiValidatorHubHelper');
 const { N, sleep, S } = require('./state');
+const { pinMeshSignerSet } = require('../../../helpers/flag_days/snapshot_block');
 
 // Full-set capability stubs below; make sure the local-seed seam from
 // other suites/processes can't shadow them.
@@ -61,6 +62,9 @@ async function bootHubs(){
         dbNamePrefix: 'XChain_DOGE_Regtest_ELECT_' + process.pid + '_'
     });
     await S.mvh.start();
+    // The venue's chain signer set seats its own stakers, not these generated keys, and
+    // an unseated hub holds every authored message as an observer.
+    pinMeshSignerSet(S.mvh);
     for (const hub of S.mvh.hubs) hub.stateAnchorPublisher.electionToleranceBlocks = 100000;
     S.pubkeys = S.mvh.getPubkeys().map(p => p.toLowerCase());
     stubCapabilities();
