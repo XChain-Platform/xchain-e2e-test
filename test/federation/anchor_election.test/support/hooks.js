@@ -29,6 +29,12 @@ function configureEnv(){
 // Identical deterministic oracle_publish/cross_chain set on every hub.
 function stubCapabilities(){
     const validators = S.pubkeys.map(pk => ({ pubkey: pk, amount: '1' }));
+    // The pinned oracle_publish and archive_publish elections read the weighted
+    // accessors; each validator is its own equal-weight source, as seededWeightSnapshot builds.
+    const weighted = (capability) => ({
+        validators: S.pubkeys.map(pk => ({ pubkey: pk, source: pk, weight: '1' })),
+        count: S.pubkeys.length, sourceCount: S.pubkeys.length, capability
+    });
     for (const hub of S.mvh.hubs) {
         const snap = {
             async getSnapshot(){ return { validators }; },
@@ -37,6 +43,8 @@ function stubCapabilities(){
             // These in-process hubs run with network='' -> legacy count quorum,
             // so the equal-stake count set mirrors getSnapshot.
             async getActiveValidatorSnapshot(){ return { validators, count: validators.length }; },
+            async getWeightSnapshot(capability){ return weighted(capability); },
+            async getActiveWeightSnapshot(){ return weighted('*'); },
         };
         hub.capabilitySnapshot = snap;                    // getActiveOraclePublishPubkeys
         hub.stateAnchorPublisher.capSnapshot = snap;      // resolveCapabilitySet (constructor-captured)
