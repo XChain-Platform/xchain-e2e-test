@@ -25,13 +25,17 @@ const MIRROR_SQL = Object.freeze({
     state_checkpoints: '../../../../xchain-indexer/src/sql/state_checkpoints.sql',
     anchor_reward_attestations: '../../../../xchain-indexer/src/sql/anchor_reward_attestations.sql',
     attestation_responses: '../../../../xchain-indexer/src/sql/attestation_responses.sql',
-    remote_token_snapshots: '../../../../xchain-indexer/src/sql/remote_token_snapshots.sql'
+    remote_token_snapshots: '../../../../xchain-indexer/src/sql/remote_token_snapshots.sql',
+    anchor_root_batches: '../../../../xchain-indexer/src/sql/anchor_root_batches.sql',
+    anchor_root_rows: '../../../../xchain-indexer/src/sql/anchor_root_rows.sql'
 })
 
 const SOURCE_SQL = Object.freeze({
     ...MIRROR_SQL,
     price_snapshots: '../../../../xchain-hub/src/sql/price_snapshots.sql',
-    oracle_prices: '../../../../xchain-hub/src/sql/oracle_prices.sql'
+    oracle_prices: '../../../../xchain-hub/src/sql/oracle_prices.sql',
+    anchor_root_batches: '../../../../xchain-hub/src/sql/anchor_root_batches.sql',
+    anchor_root_rows: '../../../../xchain-hub/src/sql/anchor_root_rows.sql'
 })
 
 function readDDL(rel){
