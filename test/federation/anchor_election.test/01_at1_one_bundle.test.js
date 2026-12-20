@@ -12,7 +12,7 @@
 const assert = require('assert');
 
 const { N, S, bundleKey, rankOrder, nextSeq, insertCheckpointEverywhere, syntheticCheckpoint, bundles } = require('./support/state');
-const { waitForAnchorBackfill, waitForTip } = require('./support/waits');
+const { waitForAnchorBackfill, freshBundleBlock } = require('./support/waits');
 
 // All three chains at the SAME snapshot_block: the steady state, where the
 // bundle's SNAPSHOT_BLOCK (MAX over sections) equals every section's own.
@@ -97,18 +97,19 @@ async function assertEveryHubStamped(bundle){
     }
 }
 
-// Idempotency: with everything back-filled, nobody re-anchors.
+// Idempotency: with everything back-filled, nobody re-anchors. Counted in v0
+// bundles, since the same flushes may carry the archive leg's own v1.
 async function assertNoDoubleAnchor(){
-    const count = S.published.length;
+    const count = bundles().length;
     for (const hub of S.mvh.hubs) {
         const s = await hub.stateAnchorPublisher.flush();
         assert.strictEqual(s.anchored.length, 0);
     }
-    assert.strictEqual(S.published.length, count, 'no double-anchoring after back-fill');
+    assert.strictEqual(bundles().length, count, 'no double-anchoring after back-fill');
 }
 
 async function runAt1(){
-    const block = await waitForTip(0);
+    const block = await freshBundleBlock();
     await seedThreeChains(block);
 
     const order  = rankOrder('regtest', block);
@@ -119,7 +120,7 @@ async function runAt1(){
     // Every hub's flush timer would fire in production; fire them all. Only the
     // bundle key's rank 0 is unlocked, so exactly one of them may spend.
     for (const hub of S.mvh.hubs) await hub.stateAnchorPublisher.flush();
-    await waitForAnchorBackfill(S.cpRows, S.mvh.hubs, 30000);
+    await waitForAnchorBackfill(S.cpRows, S.mvh.hubs);
 
     const bundle = pickBundle(winner);
     assertSections(bundle, block);

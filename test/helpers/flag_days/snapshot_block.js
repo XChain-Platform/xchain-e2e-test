@@ -57,4 +57,19 @@ function pinMeshSignerSet(mvh){
     return keys;
 }
 
-module.exports = { pickUnusedBlock, unusedBtcSnapshotBlock, pinMeshSignerSet };
+// Gives every hub a capability registry that seats the mesh keys in oracle_publish. A
+// peer's BUNDLE_DONE and XANC_FINALIZED pass a current-membership pre-filter that reads
+// the live registry, which these hubs never build, so without it every back-fill is dropped.
+function stubMeshRegistry(mvh){
+    const keys = mvh.getPubkeys().map((pubkey) => String(pubkey).toLowerCase()).sort();
+    for(const hub of mvh.hubs){
+        if(hub.capabilityRegistry) continue;
+        hub.capabilityRegistry = {
+            getCapabilities: () => [],
+            getActiveValidators: async (capability) => capability === 'oracle_publish' ? keys.slice() : []
+        };
+    }
+    return keys;
+}
+
+module.exports = { pickUnusedBlock, unusedBtcSnapshotBlock, pinMeshSignerSet, stubMeshRegistry };

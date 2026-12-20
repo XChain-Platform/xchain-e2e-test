@@ -15,7 +15,7 @@ const crypto = require('crypto');
 const anchorVersions = require('../../helpers/anchorVersionHelper');
 const { ValidatorIdentity } = require('../../helpers/multiValidatorHubHelper');
 const { N, S, allHubs } = require('./support/state');
-const { waitForArchiveFinalized, waitForTip } = require('./support/waits');
+const { waitForArchiveFinalized, waitForTip, settleArchiveRounds } = require('./support/waits');
 
 // Identical finalized match on every hub, signed by 3/4 validators
 // (the followers' cryptographic check needs 2f+1 over XMATCH).
@@ -47,48 +47,50 @@ async function insertMatchEverywhere(block){
     return m;
 }
 
-// Elect the leader EXACTLY as startArchiveRound does: hash-order over the
-// oracle_publish set keyed on archiveElectionKey(wrapperCp, nextBatchSeq).
-// The wrapper is the BTC-preferred latest checkpoint; batchSeq is a
-// non-consuming MAX+1 read, identical on every hub. The archive leg is
-// one head per network per cycle, untouched by the bundle.
-async function electArchiveLeader(){
-    const sap0 = S.mvh.hubs[0].stateAnchorPublisher;
-    const cpRow = (await S.mvh.hubs[0].db.doQuery(
+// The archive wrapper: the BTC-preferred latest checkpoint, whose versions the
+// head must carry.
+async function wrapperCheckpoint(){
+    return (await S.mvh.hubs[0].db.doQuery(
         "SELECT * FROM state_checkpoints ORDER BY (chain = 'BTC') DESC, id DESC LIMIT 1"))[0];
-    const batchSeq = await sap0.getNextBatchSeq();
-    const archiveKey = sap0.archiveElectionKey(
-        { chain: cpRow.chain, network: cpRow.network, checkpoint_seq: cpRow.checkpoint_seq }, batchSeq);
-    const archiveOrder = S.SAP.hashOrder(archiveKey, S.pubkeys);
-    return {
-        cpRow,
-        leader:    S.pubkeys.indexOf(archiveOrder[0]),
-        nonLeader: S.pubkeys.indexOf(archiveOrder[archiveOrder.length - 1])
-    };
 }
 
-async function flushLeaderAndNonLeader({ leader, nonLeader }){
-    const sNon = await S.mvh.hubs[nonLeader].stateAnchorPublisher.flush();
-    assert.strictEqual(sNon.archive, 'none', 'a non-leader refuses to start the archive round');
+// Every hub flushes, as its timer would, and the leader is the one hub the
+// federation's own election admits. The hub keys that election on its oldest
+// pending cargo row, so the test reads the verdict rather than recomputing it.
+async function flushEveryHub(){
+    const verdicts = [];
+    for (const hub of S.mvh.hubs) verdicts.push(String((await hub.stateAnchorPublisher.flush()).archive));
+    const started = [];
+    verdicts.forEach((v, i) => { if (v === 'round_started' || v === 'published') started.push(i); });
+    assert.strictEqual(started.length, 1,
+        'exactly one hub started the archive round (verdicts by hub ' + JSON.stringify(verdicts) + ')');
+    for (let i = 0; i < N; i++) {
+        if (i !== started[0])
+            assert.strictEqual(verdicts[i], 'none', 'hub ' + i + ', not elected, refuses to start the archive round');
+    }
+    return started[0];
+}
 
-    const sLead = await S.mvh.hubs[leader].stateAnchorPublisher.flush();
-    assert.ok(sLead.archive === 'round_started' || sLead.archive === 'published',
-        'leader started the round (got ' + sLead.archive + ')');
+// SIG_COUNT sits after the optional 64-hex body digest that follows TOTAL_CHUNKS.
+function archiveSigCount(payload){
+    const f = String(payload).split('|');
+    return Number(f[/^[0-9a-f]{64}$/.test(String(f[15] || '')) ? 17 : 16]);
 }
 
 // The archive leg has exactly one accepted version: v1, with the publisher tail
 // ALWAYS appended, whether or not archive-reward derivation is armed at the
 // checkpoint's snapshot_block. There is no tail-less wire to fall back to.
-function assertArchivePublished({ cpRow, leader }){
+function assertArchivePublished(cpRow, leader, before, rewardsBefore){
     const arcVersions = anchorVersions.expectedArchiveAnchor(cpRow).accepted;
-    const v1s = S.published.filter(p => arcVersions.includes(anchorVersions.anchorPayloadVersion(p.payload)));
+    const v1s = S.published.slice(before)
+        .filter(p => arcVersions.includes(anchorVersions.anchorPayloadVersion(p.payload)));
     assert.strictEqual(v1s.length, 1, 'exactly one archive anchor published');
     assert.strictEqual(v1s[0].hub, leader, 'published by the elected archive leader');
     assert.strictEqual(v1s[0].from, S.wallets[leader].address, 'paid from the leader\'s wallet');
 
-    const sigCount = Number(v1s[0].payload.split('|')[16]);
+    const sigCount = archiveSigCount(v1s[0].payload);
     assert.ok(sigCount >= 3, 'the archive anchor carries 2f+1 live co-signatures (got ' + sigCount + ')');
-    assert.ok(S.rewards.some(r => r.hub === leader && r.type === 'anchor_archive'),
+    assert.ok(S.rewards.slice(rewardsBefore).some(r => r.hub === leader && r.type === 'anchor_archive'),
         'archive reward credited to the leader');
     return { sigCount, txid: v1s[0].txid };
 }
@@ -103,6 +105,10 @@ async function assertEveryHubFinalized(matchId){
 }
 
 async function runArchiveRound(){
+    // The earlier tests' flushes also drive archive rounds now that their checkpoints
+    // are signed cargo; let those land and back-fill before this round is measured.
+    for (const hub of S.mvh.hubs) hub.stateAnchorPublisher.electionToleranceBlocks = 100000;
+    assert.ok(await settleArchiveRounds(), 'every earlier archive round settled');
     const m = await insertMatchEverywhere(await waitForTip(0));
     await waitForTip(0);
     // The failover test mutated electionToleranceBlocks to 2; reset to a wide
@@ -110,15 +116,17 @@ async function runArchiveRound(){
     // refuses (deterministic single-leader election).
     for (const hub of S.mvh.hubs) hub.stateAnchorPublisher.electionToleranceBlocks = 100000;
 
-    const election = await electArchiveLeader();
-    await flushLeaderAndNonLeader(election);
+    const before = S.published.length;
+    const rewardsBefore = S.rewards.length;
+    const cpRow  = await wrapperCheckpoint();
+    const leader = await flushEveryHub();
     // SIGN round + publish + FINALIZED: wait for the finalized back-fill to
     // reach every hub rather than a fixed window.
-    await waitForArchiveFinalized(m.match_id, S.mvh.hubs, 60000);
+    await waitForArchiveFinalized(m.match_id, S.mvh.hubs);
 
-    const { sigCount, txid } = assertArchivePublished(election);
+    const { sigCount, txid } = assertArchivePublished(cpRow, leader, before, rewardsBefore);
     await assertEveryHubFinalized(m.match_id);
-    console.log('    archive: leader hub' + election.leader + ', ' + sigCount + ' sigs, txid ' + txid);
+    console.log('    archive: leader hub' + leader + ', ' + sigCount + ' sigs, txid ' + txid);
 }
 
 function register(){

@@ -41,26 +41,42 @@ function parseArchiveHead(payload){
     };
 }
 
-// ONE hub's view of the archive election, assembled from the SAME reads
-// startArchiveRound makes on that hub: its own BTC tip, its own wrapper
-// checkpoint (the BTC-preferred latest row on the consensus key), its own next
-// batch seq, its own oracle_publish election set, its own key method. Nothing
-// here is taken from a peer or from the harness's identity list, because reading
-// one hub and flushing another is exactly how the first live drive lost a cycle.
+// The cargo a hub's own archive election anchors on: its unbatched matches and
+// checkpoints, through the same reads gatherArchiveRows makes. The hub keys the
+// election on the OLDEST pending checkpoint at the oldest cargo block, so a hub still
+// holding an earlier cycle's rows elects differently from one that back-filled them.
+async function pendingCargo(hub){
+    const sap = hub.stateAnchorPublisher;
+    const [matches, checkpoints] = await Promise.all([
+        hub.db.findCrossChainMatchesByBatchSeq('regtest', sap.maxBatch),
+        hub.db.findStateCheckpointsByBatchSeq('regtest', sap.maxBatch)
+    ]);
+    return { matches, state_checkpoints: sap.sortedStateCheckpoints(checkpoints) };
+}
+
+// ONE hub's view of the archive election, decided by that hub's own
+// archiveElectionDecision over its own BTC tip, wrapper checkpoint, pending cargo and
+// archive election set, the inputs startArchiveRound hands it. Nothing here is taken
+// from a peer or from the harness's identity list: a verdict read off one hub does
+// not hold for the hub that flushes.
 async function archiveElectionView(i){
     const hub = S.mvh.hubs[i];
     const sap = hub.stateAnchorPublisher;
+    // A FINALIZED that arrived before its head was buried waits for the drain timer;
+    // run the drain now so the back-fill lands inside the election poll.
+    await sap.drainDeferredAnnouncements();
     const electionBlock = await hub.resolveBtcLatestBlock();
     const cpRow = (await hub.db.doQuery(
         "SELECT * FROM state_checkpoints WHERE network = ? " +
         "ORDER BY (chain = 'BTC') DESC, checkpoint_seq DESC, snapshot_block DESC, block_index DESC LIMIT 1",
         ['regtest']))[0];
     const batchSeq = Number(await sap.getNextBatchSeq());
-    const key      = sap.archiveElectionKey(
-        { chain: cpRow.chain, network: cpRow.network, checkpoint_seq: cpRow.checkpoint_seq }, batchSeq);
-    const order    = S.SAP.hashOrder(key, await sap.getActiveOraclePublishPubkeys(electionBlock));
+    const electionSet = await sap.archiveElectionPubkeys(electionBlock, sap.network);
+    const decision = sap.archiveElectionDecision(
+        sap.cpFromRow(cpRow), await pendingCargo(hub), electionSet, S.pubkeys[i], electionBlock);
+    const order = decision.order;
     return {
-        hub: i, electionBlock, cpRow, batchSeq, key, order,
+        hub: i, electionBlock, cpRow, batchSeq, key: decision.key, order,
         leader: S.pubkeys.indexOf(order[0]),
         // The hub's OWN verdict on itself, through the predicate startArchiveRound
         // consults. A rank the test computed and a rank the hub computed disagreeing

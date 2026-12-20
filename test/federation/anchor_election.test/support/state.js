@@ -18,7 +18,8 @@ const N = 4;
 
 // The one mutable record the hooks and the tests share.
 const S = {
-    mvh: null, sdk: null, SAP: null,
+    mvh: null, sdk: null, SAP: null, SCE: null,
+    identities: [],  // ValidatorIdentity per hub, hub order
     wallets:   [],   // funded addressInfo per hub, hub order
     pubkeys:   [],   // lowercase signing pubkeys, hub order
     published: [],   // { hub, payload, txid, phase1_txid, from }
@@ -63,19 +64,29 @@ async function insertCheckpointEverywhere(row){
 // rootless wire, so a rootless synthetic row would be silently absent from
 // every bundle and every cardinality assert would read as a bug in the
 // publisher. Every synthetic row therefore carries all four root fields.
+//
+// It is also SIGNED by the whole federation over the hub's own checkpoint
+// canonical, as a finalized row always is: the indexer stores a section with no
+// signatures as invalid, so no peer could ever prove the bundle and stamp it, and
+// an archive follower refuses cargo checkpoints that fail their quorum.
 function syntheticCheckpoint(chain, seq, snapshotBlock){
-    return {
+    const row = {
         chain, network: 'regtest', block_index: 100000 + seq,
         block_hash:    crypto.randomBytes(32).toString('hex'),
         ledger_hash:   crypto.randomBytes(32).toString('hex'),
         actions_hash:  crypto.randomBytes(32).toString('hex'),
         contract_hash: crypto.randomBytes(32).toString('hex'),
-        checkpoint_seq: seq, snapshot_block: snapshotBlock, validator_signatures: '[]',
+        checkpoint_seq: seq, snapshot_block: snapshotBlock,
         state_root:        crypto.randomBytes(32).toString('hex'),
         state_root_version: 1,
         block_merkle_root:  crypto.randomBytes(32).toString('hex'),
         block_merkle_version: 1
     };
+    const canonical = S.SCE.canonicalCheckpoint(row);
+    row.validator_signatures = JSON.stringify(S.identities
+        .map(id => ({ pubkey: id.getPubkeyHex().toLowerCase(), sig: id.sign(canonical) }))
+        .sort((a, b) => (a.pubkey < b.pubkey ? -1 : 1)));
+    return row;
 }
 
 // Seqs must clear the indexer's per-chain replay guard (dirty regtest

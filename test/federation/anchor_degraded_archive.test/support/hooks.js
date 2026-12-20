@@ -17,7 +17,7 @@ const { startDisposableHubDb } = require('../../../helpers/disposableHubDb');
 const { skipOrRequire } = require('../../../helpers/federationGuards');
 const { S, HUB_DB_PORT, HUB_DB_NAME } = require('./state');
 const { stageProductionSigner, restoreSignerEnv } = require('./signer');
-const { stopFederation } = require('./federation');
+const { stopFederation, restoreFoldArm } = require('./federation');
 
 // Deterministic regtest seams, all set BEFORE any hub engine is constructed.
 function configureEnv(){
@@ -77,6 +77,7 @@ after(async function () {
     if (S.hubDb) await S.hubDb.stop();
     if (S.signerDir) fs.rmSync(S.signerDir, { recursive: true, force: true });
     restoreSignerEnv();
+    restoreFoldArm();
 });
 }
 

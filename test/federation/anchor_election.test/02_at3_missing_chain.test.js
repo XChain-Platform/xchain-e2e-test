@@ -12,7 +12,7 @@
 const assert = require('assert');
 
 const { S, insertCheckpointEverywhere, syntheticCheckpoint, bundles } = require('./support/state');
-const { waitForAnchorBackfill, waitForTip } = require('./support/waits');
+const { waitForAnchorBackfill, freshBundleBlock } = require('./support/waits');
 
 // BTC and DOGE cut a new checkpoint and LTC does not (on the venue: its indexer
 // is stopped, so no new row is cut at all). LTC's MAX un-anchored seq does not
@@ -28,13 +28,14 @@ async function flushShortBundle(block){
     }
     const before = bundles().length;
     for (const hub of S.mvh.hubs) await hub.stateAnchorPublisher.flush();
-    await waitForAnchorBackfill(pair, S.mvh.hubs, 30000);
 
     const fresh = bundles().slice(before);
     assert.strictEqual(fresh.length, 1, 'the short bundle published, exactly once');
     assert.strictEqual(fresh[0].bundle.section_count, 2, 'TWO sections: LTC has nothing new to anchor');
     assert.deepStrictEqual(fresh[0].bundle.chains, ['BTC', 'DOGE'], 'still chain-ascending');
     assert.strictEqual(fresh[0].bundle.snapshot_block, block);
+    // A peer left holding these rows pending would carry them into a later bundle.
+    assert.ok(await waitForAnchorBackfill(pair, S.mvh.hubs), 'every hub stamped the short bundle via BUNDLE_DONE');
     return fresh[0];
 }
 
@@ -47,7 +48,6 @@ async function flushRejoinBundle(block){
 
     const before = bundles().length;
     for (const hub of S.mvh.hubs) await hub.stateAnchorPublisher.flush();
-    await waitForAnchorBackfill([ltcNew], S.mvh.hubs, 30000);
 
     const rejoin = bundles().slice(before);
     assert.strictEqual(rejoin.length, 1, 'the catch-up bundle published, exactly once');
@@ -55,12 +55,13 @@ async function flushRejoinBundle(block){
         'LTC alone: BTC and DOGE were anchored by the short bundle above');
     assert.strictEqual(rejoin[0].bundle.sections[0].checkpoint_seq, ltcNew.checkpoint_seq,
         'LTC rejoined at its NEWER seq, not the one already on chain');
+    assert.ok(await waitForAnchorBackfill([ltcNew], S.mvh.hubs), 'every hub stamped the rejoin bundle via BUNDLE_DONE');
     return { bundle: rejoin[0], seq: ltcNew.checkpoint_seq };
 }
 
 async function runAt3(){
     // AT1 anchored all three; the short bundle and the rejoin follow from there.
-    const block = await waitForTip(0);
+    const block = await freshBundleBlock();
     const short = await flushShortBundle(block);
     const rejoin = await flushRejoinBundle(block);
     console.log('    AT3: [' + short.bundle.chains.join(',') + '] then [' +

@@ -12,7 +12,7 @@
 const assert = require('assert');
 
 const { S, rankOrder, indexerQuery, insertCheckpointEverywhere, syntheticCheckpoint, bundles } = require('./support/state');
-const { waitForBundleIndexed, waitForTip } = require('./support/waits');
+const { waitForBundleIndexed, waitForTip, freshBundleBlock, waitForAnchorBackfill } = require('./support/waits');
 
 // A fresh single-chain bundle so the failover has something pending. BTC's
 // previous seq came from the AT3 pair.
@@ -82,13 +82,32 @@ async function assertReturningRankZeroAdopts(order, row, failover){
     assert.ok(Array.isArray(s.anchored), 'flush returned a summary');
 }
 
+// Rank 0 is away for the failover: it drops XANC_BUNDLE_DONE on the wire, so the
+// announcement it missed cannot reach it later through the deferred back-fill
+// queue either. Returns the restore.
+function missBundleDone(hub){
+    const sap  = hub.stateAnchorPublisher;
+    const orig = sap.handleMessage;
+    sap.handleMessage = function (envelope) {
+        if (envelope && envelope.type === S.SAP.XANC_BUNDLE_DONE) return;
+        return orig.call(this, envelope);
+    };
+    return () => { sap.handleMessage = orig; };
+}
+
 async function runAt5(){
-    const block = await waitForTip(0);
+    // A slot no earlier bundle used: the peers co-signed rank 0 in every earlier one.
+    const block = await freshBundleBlock();
     const row   = await seedPendingBtc(block);
     const order = rankOrder('regtest', block);
-    const failover = await failOverToRankOne(order, block, row);
-    await assertByteIdenticalRebuild(order, row, failover);
-    await assertReturningRankZeroAdopts(order, row, failover);
+    const restore = missBundleDone(S.mvh.hubs[order[0]]);
+    let failover;
+    try {
+        failover = await failOverToRankOne(order, block, row);
+        await assertByteIdenticalRebuild(order, row, failover);
+        await assertReturningRankZeroAdopts(order, row, failover);
+    } finally { restore(); }
+    assert.ok(await waitForAnchorBackfill([row], S.mvh.hubs), 'every hub holds the failover bundle stamp');
     console.log('    AT5: rank1 hub' + order[1] + ' published ' + failover.txid +
                 '; rank0 hub' + order[0] + ' adopted it without spending');
 }

@@ -16,7 +16,27 @@ const { seedWeightSnapshot } = require('../../../helpers/seededWeightSnapshot');
 const { S, N, SNAPSHOT_BLOCK_BASE, ROUND_TIMEOUT_MS } = require('./state');
 const { indexerQuery, allHubs } = require('./db');
 const { waitForPeering } = require('./waits');
-const { pinMeshSignerSet } = require('../../../helpers/flag_days/snapshot_block');
+const { pinMeshSignerSet, stubMeshRegistry } = require('../../../helpers/flag_days/snapshot_block');
+
+// The suite's snapshot blocks sit far above any venue arm, so a fold arm inherited from
+// the rail env would fold every federation's archive leg and end its archive reward.
+// MultiValidatorHub re-applies the arm heights captured at load as it is built, so the
+// pin follows each construction and the suite's after hook restores the first value seen.
+const FOLD_ENV = 'XC_ANCHOR_FOLD_REGTEST_ACTIVATION';
+const FOLD_OFF_HEIGHT = '999999999';
+let priorFoldArm = null;
+
+function pinFoldOff(){
+    if (priorFoldArm === null) priorFoldArm = { value: process.env[FOLD_ENV] };
+    process.env[FOLD_ENV] = FOLD_OFF_HEIGHT;
+}
+
+function restoreFoldArm(){
+    if (priorFoldArm === null) return;
+    if (priorFoldArm.value === undefined) delete process.env[FOLD_ENV];
+    else process.env[FOLD_ENV] = priorFoldArm.value;
+    priorFoldArm = null;
+}
 
 // A fresh two-hub federation: its own snapshot block, its own databases, its own
 // capability seed.
@@ -35,10 +55,12 @@ async function startHubs(){
         startCrossChain: true, startAttestation: false,
         dbNamePrefix: 'XChain_DOGE_Regtest_DEGARC_' + process.pid + '_' + S.federationCount + '_'
     });
+    pinFoldOff();
     await S.mvh.start();
     // The venue's chain signer set seats its own stakers, not these generated keys, and
     // an unseated hub holds every authored message as an observer.
     pinMeshSignerSet(S.mvh);
+    stubMeshRegistry(S.mvh);
     S.identities = S.mvh.identities.map(id => new ValidatorIdentity(id.privkeyHex));
     S.pubkeys    = S.mvh.getPubkeys().map(p => p.toLowerCase());
 
@@ -256,4 +278,4 @@ async function stopFederation(){
     if (S.mvh) { await S.mvh.stop(); await S.mvh.dropDatabases(); S.mvh = null; }
 }
 
-module.exports = { bootFederation, stopFederation };
+module.exports = { bootFederation, stopFederation, restoreFoldArm };

@@ -10,7 +10,8 @@ const assert = require('assert');
 const {
     pickUnusedBlock,
     unusedBtcSnapshotBlock,
-    pinMeshSignerSet
+    pinMeshSignerSet,
+    stubMeshRegistry
 } = require('../../../helpers/flag_days/snapshot_block');
 
 describe('flag_days snapshot_block', function () {
@@ -64,5 +65,16 @@ describe('flag_days snapshot_block', function () {
             hub.peerManager.setEffectiveSignerSet(new Set(['cc']));
             assert.deepStrictEqual([...hub.peerManager.effectiveSignerSet], ['aa', 'bb']);
         }
+    });
+
+    it('seats the mesh keys in oracle_publish on hubs with no registry and keeps an existing one', async function () {
+        const real = { getActiveValidators: async () => ['dd'] };
+        const hubs = [{ capabilityRegistry: null }, { capabilityRegistry: real }];
+        const keys = stubMeshRegistry({ hubs, getPubkeys: () => ['BB', 'AA'] });
+        assert.deepStrictEqual(keys, ['aa', 'bb']);
+        assert.deepStrictEqual(await hubs[0].capabilityRegistry.getActiveValidators('oracle_publish'), ['aa', 'bb']);
+        assert.deepStrictEqual(await hubs[0].capabilityRegistry.getActiveValidators('cross_chain'), []);
+        assert.deepStrictEqual(hubs[0].capabilityRegistry.getCapabilities(), []);
+        assert.strictEqual(hubs[1].capabilityRegistry, real);
     });
 });

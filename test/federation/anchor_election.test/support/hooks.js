@@ -12,18 +12,23 @@
 const cryptoHelper   = require('../../../helpers/core/cryptoHelper');
 const { makeSdk }    = require('../../../sdk/helpers/sdkHelper');
 const { wifEncodeFor } = require('./wif');
-const { MultiValidatorHub, loadHubModule } = require('../../../helpers/multiValidatorHubHelper');
-const { N, sleep, S } = require('./state');
-const { pinMeshSignerSet } = require('../../../helpers/flag_days/snapshot_block');
+const { MultiValidatorHub, ValidatorIdentity, loadHubModule } = require('../../../helpers/multiValidatorHubHelper');
+const { N, sleep, S, indexerQuery, allHubs } = require('./state');
+const { pinMeshSignerSet, stubMeshRegistry } = require('../../../helpers/flag_days/snapshot_block');
 
 // Full-set capability stubs below; make sure the local-seed seam from
 // other suites/processes can't shadow them.
 function configureEnv(){
     delete process.env.XDEX_SEED_LOCAL_VALIDATOR;
     process.env.ANCHOR_INTERVAL_MS   = '600000000';            // manual flush only
+    process.env.ANCHOR_RANK_WAKE_MS  = '600000000';            // no failover-wake flush
+    process.env.ANCHOR_STARTUP_FLUSH_MS = '0';                 // no startup catch-up flush
     process.env.CHECKPOINT_POLL_MS   = '600000000';            // no engine ticks
     process.env.CHECKPOINT_CHAINS    = 'DOGE';
     process.env.ANCHOR_ELECTION_TOLERANCE_BLOCKS = '100000';   // phase 1: only rank 0 unlocks
+    // coins/DOGE.js confirmations:60 is frozen into dogeConfirmations at construction,
+    // and a peer stamps a BUNDLE_DONE or FINALIZED only once the anchor is that deep.
+    process.env.XCHAIN_CONFIRMATIONS_DOGE = '1';
 }
 
 // Identical deterministic oracle_publish/cross_chain set on every hub.
@@ -63,6 +68,7 @@ function stubCapabilities(){
 
 async function bootHubs(){
     S.SAP = loadHubModule('src/anchor/publisher.js');
+    S.SCE = loadHubModule('src/anchor/checkpoint_engine.js');
     S.sdk = makeSdk();
     S.mvh = new MultiValidatorHub({
         count: N, basePort: 34300,
@@ -73,9 +79,30 @@ async function bootHubs(){
     // The venue's chain signer set seats its own stakers, not these generated keys, and
     // an unseated hub holds every authored message as an observer.
     pinMeshSignerSet(S.mvh);
+    stubMeshRegistry(S.mvh);
+    S.identities = S.mvh.identities.map(id => new ValidatorIdentity(id.privkeyHex));
     for (const hub of S.mvh.hubs) hub.stateAnchorPublisher.electionToleranceBlocks = 100000;
     S.pubkeys = S.mvh.getPubkeys().map(p => p.toLowerCase());
     stubCapabilities();
+}
+
+// The indexer stores an archive head whose batch seq sits below the chain's archive
+// watermark as a stale replay, and these hub DBs restart their counters at 0 on a
+// chain earlier runs already archived on. Seed every hub past it with one identical
+// row that already carries a batch seq, so no archive selector picks it up.
+async function seedBatchBaseline(){
+    const prior = await indexerQuery(
+        'SELECT MAX(match_batch_seq) AS max_batch FROM anchor_actions WHERE version IN (1, 6)');
+    const maxBatch = (prior.length && prior[0].max_batch != null) ? Number(prior[0].max_batch) : null;
+    if (maxBatch === null) return;
+    await allHubs(
+        `INSERT IGNORE INTO cross_chain_matches
+            (match_id, snapshot_block, network, a_chain, a_action_index, a_tick, a_amount, a_payout_addr,
+             b_chain, b_action_index, b_tick, b_amount, b_payout_addr, effective_time,
+             validator_signatures, status, batch_seq, archived_status)
+         VALUES ('election-seq-baseline', 0, 'regtest', 'DOGE', 0, 'X', '0', 'x', 'LTC', 0, 'X', '0', 'x', 0,
+                 '[]', 'finalized', ?, 'finalized')`,
+        [maxBatch]);
 }
 
 // One funded wallet per hub (separate keys, separate UTXO sets).
@@ -172,6 +199,7 @@ function installHooks(){
     before(async function () {
         configureEnv();
         await bootHubs();
+        await seedBatchBaseline();
         await fundWallets();
         wirePublishers();
     });
