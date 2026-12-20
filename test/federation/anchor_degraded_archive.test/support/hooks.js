@@ -16,7 +16,7 @@ const { loadHubModule } = require('../../../helpers/multiValidatorHubHelper');
 const { startDisposableHubDb } = require('../../../helpers/disposableHubDb');
 const { skipOrRequire } = require('../../../helpers/federationGuards');
 const { S, HUB_DB_PORT, HUB_DB_NAME } = require('./state');
-const { stageProductionSigner } = require('./signer');
+const { stageProductionSigner, restoreSignerEnv } = require('./signer');
 const { stopFederation } = require('./federation');
 
 // Deterministic regtest seams, all set BEFORE any hub engine is constructed.
@@ -76,8 +76,7 @@ after(async function () {
     await stopFederation();
     if (S.hubDb) await S.hubDb.stop();
     if (S.signerDir) fs.rmSync(S.signerDir, { recursive: true, force: true });
-    delete process.env.DOGE_WIF;
-    delete process.env.HUB_SIGNER_MODULE;
+    restoreSignerEnv();
 });
 }
 

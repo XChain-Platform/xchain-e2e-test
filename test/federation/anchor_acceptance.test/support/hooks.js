@@ -18,7 +18,7 @@ const { seedWeightSnapshot }   = require('../../../helpers/seededWeightSnapshot'
 const { skipOrRequire }        = require('../../../helpers/federationGuards');
 const { pinMeshSignerSet }     = require('../../../helpers/flag_days/snapshot_block');
 const { HUB_DB_PORT, HUB_DB_NAME, SNAPSHOT_BLOCK, S, indexerQuery } = require('./state');
-const { stageProductionSigner } = require('./signer');
+const { stageProductionSigner, restoreSignerEnv } = require('./signer');
 
 // Deterministic regtest seams: set BEFORE any hub engine is constructed.
 function configureEnv(){
@@ -175,8 +175,7 @@ function installHooks(){
         if (S.mvh) { await S.mvh.stop(); await S.mvh.dropDatabases(); }
         if (S.hubDb) await S.hubDb.stop();
         if (S.signerDir) fs.rmSync(S.signerDir, { recursive: true, force: true });
-        delete process.env.DOGE_WIF;
-        delete process.env.HUB_SIGNER_MODULE;
+        restoreSignerEnv();
     });
 }
 

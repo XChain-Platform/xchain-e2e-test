@@ -23,7 +23,21 @@ const { S } = require('./state');
 // signer-loader, driving the sdk two-phase P2SH pipeline. A walletSign-only
 // hook would skip the phase-2 reveal leg, which is where the 2026-06-11
 // mainnet shakedown bug hid. Staged once and reused by every federation.
+// Every variable the signer contract sets, restored at teardown: a later suite in the
+// same mocha process would otherwise boot its hubs on this suite's spent wallet.
+const SIGNER_ENV = ['DOGE_NETWORK', 'DOGE_ADDRESS', 'DOGE_WIF', 'DOGE_ENCODER_URL', 'HUB_SIGNER_MODULE'];
+
+function restoreSignerEnv(){
+    const prior = S.priorSignerEnv || {};
+    for (const name of SIGNER_ENV) {
+        if (prior[name] === undefined) delete process.env[name];
+        else process.env[name] = prior[name];
+    }
+    S.priorSignerEnv = null;
+}
+
 function stageProductionSigner(addressInfo){
+    if (!S.priorSignerEnv) S.priorSignerEnv = Object.fromEntries(SIGNER_ENV.map(name => [name, process.env[name]]));
     // os.tmpdir(), never __dirname: the e2e tree may sit on a Parallels share
     // where symlink creation is unreliable.
     S.signerDir = path.join(require('os').tmpdir(), 'xchain-degraded-archive-signer-' + process.pid);
@@ -47,4 +61,4 @@ function stageProductionSigner(addressInfo){
     return hooks;
 }
 
-module.exports = { stageProductionSigner };
+module.exports = { stageProductionSigner, restoreSignerEnv };

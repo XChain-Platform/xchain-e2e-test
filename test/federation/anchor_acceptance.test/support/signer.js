@@ -20,7 +20,21 @@ const { S } = require('./state');
 
 // The signer's .env contract, via process env (dotenv never overrides
 // existing vars, and the WIF is never written to disk).
+// Every variable the signer contract sets, restored at teardown: a later suite in the
+// same mocha process would otherwise boot its hubs on this suite's spent wallet.
+const SIGNER_ENV = ['DOGE_NETWORK', 'DOGE_ADDRESS', 'DOGE_WIF', 'DOGE_ENCODER_URL', 'HUB_SIGNER_MODULE'];
+
+function restoreSignerEnv(){
+    const prior = S.priorSignerEnv || {};
+    for (const name of SIGNER_ENV) {
+        if (prior[name] === undefined) delete process.env[name];
+        else process.env[name] = prior[name];
+    }
+    S.priorSignerEnv = null;
+}
+
 function exportSignerEnv(addressInfo, options){
+    if (!S.priorSignerEnv) S.priorSignerEnv = Object.fromEntries(SIGNER_ENV.map(name => [name, process.env[name]]));
     const coin = options.coin || global.COIN;
     const networkName = options.network || global.NETWORK;
     const network = CryptoNetworks.getBitcoinJsNetwork(coin + '-' + networkName);
@@ -50,4 +64,4 @@ function stageProductionSigner(addressInfo, options = {}){
     return hooks;
 }
 
-module.exports = { stageProductionSigner };
+module.exports = { stageProductionSigner, restoreSignerEnv };

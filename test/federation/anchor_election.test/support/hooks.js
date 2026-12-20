@@ -70,11 +70,10 @@ async function bootHubs(){
     stubCapabilities();
 }
 
-// One funded wallet per hub (separate keys, separate UTXO sets), each above the
-// publisher's default 10 DOGE balance floor, which skips a flush fail-closed.
+// One funded wallet per hub (separate keys, separate UTXO sets).
 async function fundWallets(){
     for (let i = 0; i < N; i++) {
-        S.wallets.push(await cryptoHelper.getNewFundedAddress('elect-pub-' + i, COIN, NETWORK, null, 'legacy', 0, 12.0));
+        S.wallets.push(await cryptoHelper.getNewFundedAddress('elect-pub-' + i, COIN, NETWORK, null, 'legacy', 0, 3.0));
     }
     await regtestMinerConnector.generateBlocks(2);
     await utxoTrackerConnector.quiesce({ timeoutMs: 60000, pollMs: 250, regtestMiner: regtestMinerConnector });
