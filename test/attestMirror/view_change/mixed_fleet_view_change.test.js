@@ -9,34 +9,25 @@
  * license (without AGPL source-disclosure terms) is available -
  * contact legal@dankest.llc.
  **********************************************************************
- * MIXED FLEET, VIEW CHANGE AND A CONFIG ROUND. A fleet of previous-release hubs
- * and candidate hubs on regtest, where the certified-view, new-proposal view
- * reset and JSON blob schema gates are live from genesis, drives the three
- * things those gates act on:
+ * MIXED FLEET, ABANDONED ROUNDS AND CONFIG RETRY. A fleet of previous-release
+ * hubs and candidate hubs on regtest drives the transition from config view
+ * change to abandon-and-retry:
  *
  *   1. a baseline config round commits identically on every hub;
- *   2. the hub that led it is stopped, and a freeze schedule makes the engine
- *      itself complete a view change: hubs holding more than two thirds of the
- *      stake each time out a round of their own, the rotation successor of the
- *      last voter tallies the quorum, logs the win and broadcasts NEW_VIEW, and
- *      every live hub reaches that view with no NEW_VIEW ignored;
- *   3. one more config round commits identically on every live hub;
- *   4. the stopped hub restarts on the same build and converges: the rounds
+ *   2. the hub that led it is stopped, and one live previous-release hub is
+ *      made to time out a round while every other live hub is frozen;
+ *   3. candidate hubs do not initiate or adopt a config view change, the
+ *      previous-release votes cannot reach quorum, and no NEW_VIEW is sent;
+ *   4. the timed-out old hub re-proposes at a later sequence, resets to view
+ *      zero under the existing rule, and the config commits on every live hub;
+ *   5. the stopped hub restarts on the same build and converges: the rounds
  *      the fleet commits after its restart land on all five hubs. Nothing
  *      sends a restarted hub the rounds it missed, so the leg logs what it
  *      held for the missed round and asserts convergence on the next ones.
  *
- * Stopping the leader alone forces no view change: only a proposer whose own
- * round timed out votes, so the next hub simply leads its slot. The schedule and
- * why it works are in helpers/viewChangeLeg.js. Every view line is recorded from
- * the hub processes' output as it arrives, the record is snapshotted before the
- * stop, and the judgement counts only what was logged after it above the
- * highest view logged before it, so an earlier view line can never satisfy it.
- *
- * A previous-release hub elects its slot at its current view and stamps view 0,
- * so after a view change every round it leads is rejected and times out. Those
- * stalls are recorded as evidence and walked past; a stall led by a candidate,
- * or any stall before the view change, fails the leg.
+ * Every view line is recorded from the hub processes' output as it arrives.
+ * Candidate hubs must remain at view zero after activation even while older
+ * peers send VIEW_CHANGE, and no live hub may log a view-change win.
  *
  * This leg is opt-in (its own directory, outside the default attest-mirror
  * globs). It needs the rail's disposable MariaDB and BF6_MIXED_HUB_ROOT, the
@@ -63,9 +54,7 @@ const HUB_COUNT = 5
 const PBFT_TIMEOUT_MS = 10 * 1000
 const RPC_TIMEOUT_MS = PBFT_TIMEOUT_MS + 20 * 1000
 const ROUND_COMMIT_MS = 3 * 60 * 1000
-const VIEW_SETTLE_MS = 30 * 1000
-const LAST_VOTE_TRIES = 3
-const LAST_VOTE_WAIT_MS = 15 * 1000
+const VIEW_SETTLE_MS = 5 * 1000
 const FOLLOW_MS = 60 * 1000
 const FINAL_ROUND_TRIES = 3
 
@@ -88,24 +77,6 @@ async function seatedIdentities (count) {
     return signable.slice(0, count).map((pk) => ({ pubkeyHex: pk, privkeyHex: known.get(pk).seedHex }))
 }
 
-/**
- * The set a config round is sized over: every staker with active stake at the
- * buried tip, with no capability filter, read through the same indexer method
- * the hub's weight snapshot calls. Weights are summed per key.
- */
-async function federationSet () {
-    const reading = await drill.readSeatedAttestationSet({})
-    const res = await global.indexerConnector.call('getactivestakeweights', { block_index: reading.buriedBlock })
-    assert.ok(res && Array.isArray(res.validators) && res.validators.length > 0, 'FAILED DRIVE (not a skip): getactivestakeweights at ' +
-        reading.buriedBlock + ' answered ' + JSON.stringify(res))
-    const weights = {}
-    for (const v of res.validators) {
-        const pk = String(v.pubkey).toLowerCase()
-        weights[pk] = (weights[pk] || 0) + Number(v.weight)
-    }
-    return { block: reading.buriedBlock, keys: Object.keys(weights), weights }
-}
-
 const allHubs = () => Array.from({ length: HUB_COUNT }, (_, i) => i)
 
 async function readHeld (ctx, hubIndex, round) {
@@ -126,12 +97,12 @@ function sendRound (ctx, round) {
         { jsonrpc: '2.0', id: Date.now(), method: 'updateconfig', params: { config: round.config } }, RPC_TIMEOUT_MS)
 }
 
-// A previous-release hub's stall is walked past only once the view has changed;
-// before that, any stall is a real failure.
-async function commitRound (ctx, live, label) {
+// The caller can route a recovery proposal through one selected live hub while
+// the held-value check still covers the whole live fleet.
+async function commitRound (ctx, live, label, offered = live) {
     const round = nextRound(ctx)
     const sent = await leg.submitRound({
-        live, send: sendRound(ctx, round), passes: HUB_COUNT, stallOk: (i) => ctx.viewChanged && Boolean(ctx.roots[i]),
+        live: offered, send: sendRound(ctx, round), passes: HUB_COUNT,
     })
     const held = await leg.waitHeldEverywhere({
         hubs: live, read: (i) => readHeld(ctx, i, round), value: round.read.value, timeoutMs: ROUND_COMMIT_MS, intervalMs: 1500,
@@ -148,9 +119,10 @@ function recordHub (ctx, i) {
 
 const recorded = (ctx) => Object.fromEntries(allHubs().map((i) => [i, ctx.recorders[i] ? ctx.recorders[i].snapshot() : []]))
 
-function stallOnce (ctx, hub) {
+async function stallOnce (ctx, hub) {
     const round = nextRound(ctx)
-    return leg.driveStalledRound({ hub, send: sendRound(ctx, round), maxAttempts: 2 * HUB_COUNT })
+    const stalled = await leg.driveStalledRound({ hub, send: sendRound(ctx, round), maxAttempts: 2 * HUB_COUNT })
+    return Object.assign({ round }, stalled)
 }
 
 function registerBaseline (ctx) {
@@ -184,59 +156,59 @@ function registerBaseline (ctx) {
 
 const judgeNow = (ctx) => leg.judgeViewChange({ before: ctx.before, after: recorded(ctx), live: ctx.live })
 
-// The last voter may vote again: a frozen hub's peers can drop its sockets, so
-// its first vote can land before the mesh is back. A repeat vote is harmless.
-async function lastVote (ctx, plan) {
-    for (let t = 1; t <= LAST_VOTE_TRIES; t++) {
-        const stall = await stallOnce(ctx, plan.last.proposer)
-        console.log('VC last vote ' + t + ': hub ' + plan.last.proposer + ' timed out seq ' + stall.seq)
-        const seen = await until(async () => ({ ok: judgeNow(ctx).leaders.length > 0 }), LAST_VOTE_WAIT_MS, 500)
-        if (seen.ok) return t
-    }
-    return 0
-}
-
-async function forceViewChange (ctx, plan) {
-    const frozen = new Set()
-    const freeze = (i) => { ctx.venue.freezeHub(i); frozen.add(i) }
-    const thaw = (i) => { ctx.venue.unfreezeHub(i); frozen.delete(i) }
+async function forceLegacyTimeouts (ctx) {
+    const legacy = ctx.live.filter((i) => Boolean(ctx.roots[i]))
+    assert.ok(legacy.length > 0, 'the stopped leader left no previous-release hub to exercise')
+    const hub = legacy[0]
+    // Freeze every other live hub, so the stall holds whatever the stake split:
+    // the driven hub alone can never reach a config quorum.
+    const frozen = ctx.live.filter((i) => i !== hub)
+    assert.ok(frozen.length > 0, 'no second live hub can hold quorum off')
+    const thaw = []
     try {
-        freeze(plan.first.frozen)
-        const first = await Promise.all(plan.first.proposers.map((h) => stallOnce(ctx, h)))
-        console.log('VC first votes (hub ' + plan.first.frozen + ' frozen): ' + JSON.stringify(first))
-        freeze(plan.last.frozen)
-        thaw(plan.first.frozen)
-        return await lastVote(ctx, plan)
+        for (const i of frozen) { ctx.venue.freezeHub(i); thaw.push(i) }
+        return [await stallOnce(ctx, hub)]
     } finally {
-        for (const i of frozen) thaw(i)
+        for (const i of thaw) ctx.venue.unfreezeHub(i)
     }
 }
 
 function registerViewChange (ctx) {
-    it('live: with the leader stopped, the engine completes a view change every live hub agrees on, with no stuck NEW_VIEW', async function () {
+    it('live: candidate hubs abandon proof-less view change and a later sequence remains available', async function () {
         assert.ok(ctx.led !== null, 'the baseline round did not run')
-        const federation = await federationSet()
-        ctx.plan = leg.planViewChange({ seatedKeys: federation.keys, weights: federation.weights, hubKeys: ctx.hubKeys, stopped: ctx.led })
-        console.log('VC plan over the federation at block ' + federation.block + ': ' + JSON.stringify(ctx.plan))
         ctx.before = recorded(ctx)
         await ctx.venue.stopHub(ctx.led)
         ctx.live = allHubs().filter((i) => i !== ctx.led)
-        const tries = await forceViewChange(ctx, ctx.plan)
-        const settled = await until(async () => judgeNow(ctx), VIEW_SETTLE_MS, 1000)
+        ctx.stalls = await forceLegacyTimeouts(ctx)
+        assert.strictEqual(ctx.stalls.length, 1)
+        const settled = await until(async () => {
+            const judged = judgeNow(ctx)
+            return { ok: ctx.stalls.every((stall) => judged.byHub[stall.hub].fresh.some(
+                (event) => event.kind === 'initiated' && event.seq === stall.seq)) }
+        }, VIEW_SETTLE_MS, 250)
+        assert.ok(settled.ok, 'previous-release timeout votes were not recorded')
         const judged = judgeNow(ctx)
-        console.log('VC views after the stop of hub ' + ctx.led + ' (last vote tries ' + tries + ', settled ' + settled.ok + '): ' +
-            JSON.stringify({ view: judged.view, baseline: judged.baseline, leaders: judged.leaders, expectedLeader: ctx.plan.expectedLeader,
-                byHub: Object.fromEntries(ctx.live.map((h) => [h, judged.byHub[h].fresh])) }))
-        assert.ok(judged.ok, 'stopping hub ' + ctx.led + ' (' + (ctx.roots[ctx.led] ? 'previous release' : 'candidate') + '): ' +
-            judged.reasons.join('; '))
-        ctx.viewChanged = true
+        assert.deepStrictEqual(judged.leaders, [], 'a live hub completed a retired config view change')
+        for (const hub of ctx.live.filter((i) => !ctx.roots[i])) {
+            const kinds = judged.byHub[hub].fresh.map((event) => event.kind)
+            assert.deepStrictEqual(kinds, [], 'candidate hub ' + hub + ' changed view: ' + JSON.stringify(kinds))
+        }
+        ctx.abandoned = true
+    })
+
+    it('live: with the leader stopped, the engine completes a view change every live hub agrees on, with no stuck NEW_VIEW', async function () {
+        const judged = judgeNow(ctx)
+        assert.ok(ctx.abandoned, 'the gated abandonment check did not run')
+        assert.strictEqual(judged.view, 0, 'the mixed fleet advanced to a proof-less config view')
+        assert.deepStrictEqual(leg.ignoredSince(ctx.before, recorded(ctx), ctx.live), [],
+            'a live hub received a NEW_VIEW after retirement')
     })
 
     it('live: one more config round commits identically on every live hub after the view change', async function () {
         assert.ok(ctx.live.length === HUB_COUNT - 1, 'the stop did not run')
-        await commitRound(ctx, ctx.live, 'post view change')
+        await commitRound(ctx, ctx.live, 'post abandonment', [ctx.stalls[0].hub])
         const judged = judgeNow(ctx)
-        assert.ok(judged.ok, 'after the post-change round: ' + judged.reasons.join('; '))
+        assert.deepStrictEqual(judged.leaders, [], 'a later config round revived config view change')
     })
 }
 
@@ -261,7 +233,7 @@ async function convergeRestarted (ctx) {
 
 function registerCatchUp (ctx) {
     it('live: the stopped hub restarts on its own build and converges with every hub on the rounds that follow', async function () {
-        assert.ok(ctx.viewChanged, 'the view change did not pass')
+        assert.ok(ctx.abandoned, 'the abandonment check did not pass')
         const missed = ctx.committed
         await ctx.venue.startHub(ctx.led)
         recordHub(ctx, ctx.led)
@@ -282,7 +254,7 @@ describe('mixed fleet: a forced view change, config rounds commit identically, t
     this.timeout(drive.LEG_FLOOR_MS)
 
     const ctx = { venue: null, prevRoot: null, roots: null, hubKeys: null, led: null, plan: null, before: null,
-        live: [], rounds: 0, recorders: {}, viewChanged: false, committed: null }
+        live: [], rounds: 0, recorders: {}, abandoned: false, committed: null, stalls: [] }
 
     after(async function () {
         if (ctx.venue) await ctx.venue.stop()

@@ -227,6 +227,7 @@ function makeSettleContext(opts){
         getTokenInfo:   async (tick) => state.tokens[tick] || null,
         getTickerId:    async (tick) => (state.tokens[tick] ? state.tokens[tick]['TICK_ID'] : null),
         getAddressBalances: async () => Object.assign({}, state.balances),
+        getAddressBalancesAtActionBlock: async () => Object.assign({}, state.balances),
         getAddressPreferences: async () => null,
         createDebit:    async (ai, tick, amount, address) => { state.debits.push([tick, String(amount), address]); },
         createCredit:   async (ai, tick, amount, address) => { state.credits.push([tick, String(amount), address]); },

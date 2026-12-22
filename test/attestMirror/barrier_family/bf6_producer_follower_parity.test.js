@@ -37,8 +37,8 @@
  * tree, named by BF6_MIXED_HUB_ROOT (the orchestrator supplies it; this leg never
  * cuts a checkout), hub 0 from the build root. A v7 indexer following the older
  * hub PARKS its mirror on the schema-version handshake rather than serving partial
- * rows, the v7 hub names the CONSENSUS-RULE MISMATCH with the peer and both
- * digests, and both hubs stay up: a clean refusal, not an exit. The precondition
+ * rows, the older hub names the CONSENSUS-RULE MISMATCH from the bound v7
+ * heartbeat, and both hubs stay up: a clean refusal, not an exit. The precondition
  * case (offline) proves the supplied root really is a different upgrade state.
  *
  * The first describe needs no venue and no rail; the mixed pair needs the rail's
@@ -252,6 +252,11 @@ describe('BF6 mixed-version pair: a v7 mirror parks on an older hub, and the fed
         assert.ok(ctx.venue, 'the venue did not come up')
         await assertMismatchNamed(ctx)
     })
+
+    it('live: network-bound heartbeats keep the mixed-version alarm live in both directions', async function () {
+        assert.ok(ctx.venue, 'the venue did not come up')
+        await assertNetworkBindingWindow(ctx)
+    })
 })
 
 /** Indexer 0 drains its bootstrap; indexer 1 logs the version refusal naming both versions and never drains. */
@@ -274,16 +279,33 @@ async function assertMirrorParked (ctx) {
     console.log('BF6 MIXED indexer 1 parked: hub schema_version ' + m[1] + ' != local ' + m[2] + ' for ' + m[3] + '; indexer 0 bootstrapped')
 }
 
-/** The v7 hub's own log names the peer, its digest and ours; neither hub process has exited. */
-async function assertMismatchNamed (ctx) {
-    const m = await untilLogMatches(ctx.venue, 'hub' + NEW,
+async function mismatchFrom (ctx, receiver, sender, peerDigest, ownDigest) {
+    const m = await untilLogMatches(ctx.venue, 'hub' + receiver,
         /CONSENSUS-RULE MISMATCH with peer (\S+) .*peer=([0-9a-f]{16})\.\.\. ours=([0-9a-f]{16})\.\.\./, 5 * 60 * 1000)
-    assert.strictEqual(m[1], ctx.venue.hubs[OLD].p2pAddr, 'the mismatch names peer ' + m[1] + ', not the older hub ' + ctx.venue.hubs[OLD].p2pAddr)
-    assert.strictEqual(m[2], ctx.states.old.digest.slice(0, 16), 'the peer digest in the line is not the older root\'s')
-    assert.strictEqual(m[3], ctx.states.new.digest.slice(0, 16), 'the "ours" digest in the line is not the build root\'s')
+    assert.strictEqual(m[1], ctx.venue.hubs[sender].p2pAddr, 'the mismatch names the heartbeat sender')
+    assert.strictEqual(m[2], peerDigest.slice(0, 16), 'the peer digest is not the heartbeat sender\'s')
+    assert.strictEqual(m[3], ownDigest.slice(0, 16), 'the "ours" digest is not the receiver\'s')
+    return m
+}
+
+async function assertMismatchNamed (ctx) {
+    const fromNew = await mismatchFrom(ctx, OLD, NEW, ctx.states.new.digest, ctx.states.old.digest)
     for (const i of [NEW, OLD]) {
         assert.strictEqual(ctx.venue.hubs[i].proc.exitCode, null, 'hub ' + i + ' exited; the refusal was not clean:\n' + ctx.venue.logTail('hub' + i).slice(-2000))
         assert.ok(await ctx.venue.hubs[i].connector.ping(), 'hub ' + i + ' stopped answering')
     }
-    console.log('BF6 MIXED hub 0 named the mismatch with ' + m[1] + ': peer=' + m[2] + ' ours=' + m[3] + '; both hubs up')
+    console.log('BF6 MIXED older hub named the mismatch: peer=' + fromNew[2] + ' ours=' + fromNew[3] + '; both hubs up')
+}
+
+/** Each direction receives a heartbeat, and the upgraded side names old software apart from a bad signature. */
+async function assertNetworkBindingWindow (ctx) {
+    const oldSoftware = await untilLogMatches(ctx.venue, 'hub' + NEW,
+        /peer (\S+) is running old software without network-bound signatures; using verified heartbeat for upgrade alarm only/, 5 * 60 * 1000)
+    assert.strictEqual(oldSoftware[1], ctx.venue.hubs[OLD].p2pAddr, 'the old-software alarm names the older hub')
+    const fromNew = await mismatchFrom(ctx, OLD, NEW, ctx.states.new.digest, ctx.states.old.digest)
+    for (const i of [NEW, OLD]) {
+        assert.strictEqual(ctx.venue.hubs[i].proc.exitCode, null, 'hub ' + i + ' exited; the refusal was not clean:\n' + ctx.venue.logTail('hub' + i).slice(-2000))
+        assert.ok(await ctx.venue.hubs[i].connector.ping(), 'hub ' + i + ' stopped answering')
+    }
+    console.log('BF6 MIXED network-bound heartbeat reached the older hub: peer=' + fromNew[2] + '; both hubs up')
 }

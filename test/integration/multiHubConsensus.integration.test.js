@@ -35,7 +35,7 @@ const dotenv = require('dotenv');
 dotenv.config({ quiet: true });
 
 const assert = require('assert');
-const { MultiValidatorHub }   = require('../helpers/multiValidatorHubHelper');
+const { MultiValidatorHub, loadHubModule } = require('../helpers/multiValidatorHubHelper');
 const { startDisposableHubDb } = require('../helpers/disposableHubDb');
 const { seedStakeSnapshot }    = require('../helpers/seededStakeSnapshot');
 const { forceCountModeQuorum } = require('../helpers/forceCountModeQuorum');
@@ -97,11 +97,37 @@ async function assertNonLeaderProposeRejected(mvh) {
         return l && l.addr !== c.peerManager.validatorAddr;
     });
     assert.ok(nonLeader, 'expected at least one non-leader');
-    await assert.rejects(
-        () => nonLeader.consensus.propose({ BTC: { regtest: { node: { GAS_PRICE: '999' } } } }),
-        /Not the leader/,
-        'a non-leader was allowed to propose'
-    );
+    const abandonRetry = loadHubModule('src/consensus/pbft/abandon_retry.js');
+    const active = abandonRetry.active;
+    abandonRetry.active = () => false;
+    try {
+        await assert.rejects(
+            () => nonLeader.consensus.propose({ BTC: { regtest: { node: { GAS_PRICE: '999' } } } }),
+            /Not the leader/,
+            'a non-leader was allowed to propose below the retry gate'
+        );
+    } finally {
+        abandonRetry.active = active;
+    }
+}
+
+async function assertNonLeaderRetriesAtLaterSequence(mvh) {
+    const COIN = 'BTC', NET = 'regtest', MODULE = 'node', VALUE = '999';
+    const nonLeader = mvh.hubs.find((h) => {
+        const c = h.consensus;
+        const nextSeq = Math.max(c.seq, c.lastAppliedSeq) + 1;
+        const leader = c.getLeader(nextSeq);
+        return leader && leader.addr !== c.peerManager.validatorAddr;
+    });
+    assert.ok(nonLeader, 'expected at least one non-leader');
+    const firstSeq = Math.max(nonLeader.consensus.seq, nonLeader.consensus.lastAppliedSeq) + 1;
+    await nonLeader.consensus.propose({ [COIN]: { [NET]: { [MODULE]: { GAS_PRICE: VALUE } } } });
+    assert.ok(nonLeader.consensus.seq > firstSeq,
+        'the non-leader did not abandon its refused slot for a later sequence');
+    await waitForConfigEverywhere(
+        mvh.hubs,
+        { coin: COIN, network: NET, module: MODULE, key: 'GAS_PRICE', value: VALUE },
+        { timeoutMs: APPLY_WAIT_MS });
 }
 
 describe('MultiValidatorHub: config-change PBFT (L2)', function () {
@@ -158,5 +184,9 @@ describe('MultiValidatorHub: config-change PBFT (L2)', function () {
 
     it('a non-leader proposing is rejected (only the round leader drives)', async function () {
         return assertNonLeaderProposeRejected(mvh);
+    });
+
+    it('above the retry gate a non-leader advances to its own slot and applies one later sequence', async function () {
+        return assertNonLeaderRetriesAtLaterSequence(mvh);
     });
 });

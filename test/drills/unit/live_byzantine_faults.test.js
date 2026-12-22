@@ -27,6 +27,7 @@ const fs = require('fs');
 const path = require('path');
 const proxyquire = require('proxyquire').noCallThru();
 const byz = require('../lib/liveByzantineFaults');
+const { resolveHubModule } = require('../lib/drillNode');
 
 function fakeHub() {
     const sent = [];
@@ -275,6 +276,82 @@ async function proveInstalledDrillFaults() {
 
 describe('liveByzantineFaults: faults installed by drill phases', function () {
     it('the real phase E and F bodies install forging on every selected victim', proveInstalledDrillFaults);
+});
+
+const FORGE_SENDER = 'wss://10.0.0.1:41000';
+
+function hubPeerManager(network, addr, identity) {
+    const PeerManager = resolveHubModule('src/peers/manager.js');
+    const pm = new PeerManager({ HUB_NETWORK: network, P2P_VALIDATOR_ADDR: addr,
+        REQUIRE_SIGNATURES: true, P2P_MSG_DEDUP_TTL: 60000 }, null);
+    pm.identity = identity;
+    pm.setValidatorPubkeys(new Map([[FORGE_SENDER, identity.getPubkeyHex()]]));
+    pm.setEffectiveSignerSet(new Set([identity.getPubkeyHex()]));
+    return pm;
+}
+
+// Pin the envelope network-binding gate to one phase for the duration of fn, so
+// each verifier form is exercised whatever a live network's activation reads.
+function withBindingPhase(phase, fn) {
+    const gates = resolveHubModule('src/consensus/gate_registry.js');
+    const binding = resolveHubModule('src/peers/gossip/network_binding.js');
+    const key = binding.ENVELOPE_NETWORK_BINDING_ACTIVATION;
+    const real = gates.activeAt;
+    const activatedAt = Math.floor(Date.now() / 1000) - 60 * 60;
+    gates.activeAt = function (gate, network, coin, height, time) {
+        if (gate !== key) return real.apply(this, arguments);
+        if (phase === 'legacy') return false;
+        return phase === 'strict' || time >= activatedAt;
+    };
+    try {
+        assert.strictEqual(binding.bindingPhase('regtest', Date.now()), phase, 'the phase lever did not take');
+        return fn();
+    } finally { gates.activeAt = real; }
+}
+
+function judgeForgedVote(network) {
+    const ValidatorIdentity = resolveHubModule('src/validators/identity.js');
+    const identity = new ValidatorIdentity(ValidatorIdentity.generate().privkeyHex);
+    const victim = hubPeerManager(network, FORGE_SENDER, identity);
+    const honestPeer = hubPeerManager(network, 'wss://10.0.0.2:41000', identity);
+    const honest = victim.buildEnvelope('PBFT_COMMIT', { seq: 9, configDigest: 'd' });
+    const restore = byz.forgeConsensusSignatures({ peerManager: victim });
+    const forged = victim.buildEnvelope('PBFT_COMMIT', { seq: 9, configDigest: 'd' });
+    const heartbeat = victim.buildEnvelope('HEARTBEAT', { seq: 1 });
+    restore();
+    const olderVerifier = (env) => ValidatorIdentity.verify(
+        ValidatorIdentity.getLegacySignablePayload(env), env.sig, identity.getPubkeyHex());
+    const outcome = {};
+    return {
+        honestAccepted: honestPeer.verifySignature(honest, {}),
+        forgedAccepted: honestPeer.verifySignature(forged, outcome),
+        forgedReason: outcome.reason,
+        heartbeatAccepted: honestPeer.verifySignature(heartbeat, {}),
+        olderHonest: olderVerifier(honest),
+        olderForged: olderVerifier(forged),
+        netBound: typeof forged.net_sig === 'string'
+    };
+}
+
+describe('liveByzantineFaults: forged votes against the real hub verifier', function () {
+    it('an honest peer refuses a forged vote whichever signature it checks', function () {
+        for (const [phase, netBound] of [['legacy', false], ['compatibility', true], ['strict', true]]) {
+            const v = withBindingPhase(phase, () => judgeForgedVote('regtest'));
+            assert.strictEqual(v.netBound, netBound, phase + ' did not exercise the expected envelope form');
+            assert.strictEqual(v.honestAccepted, true, phase + ' refused an honest vote; the control is broken');
+            assert.strictEqual(v.forgedAccepted, false, phase + ' honest peer counted a forged vote');
+            assert.strictEqual(v.forgedReason, undefined, phase + ' refused the forgery for the wrong reason');
+            assert.strictEqual(v.olderHonest, true, phase + ' older verifier refused an honest vote');
+            assert.strictEqual(v.olderForged, false, phase + ' older verifier would count the forged vote');
+        }
+    });
+
+    it('a forging victim still sends heartbeats every honest peer accepts', function () {
+        for (const phase of ['legacy', 'compatibility', 'strict']) {
+            const v = withBindingPhase(phase, () => judgeForgedVote('regtest'));
+            assert.strictEqual(v.heartbeatAccepted, true, phase + ' heartbeat was refused');
+        }
+    });
 });
 
 describe('liveByzantineFaults: proposal envelopes', function () {

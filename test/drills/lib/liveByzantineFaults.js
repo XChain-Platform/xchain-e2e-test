@@ -72,6 +72,11 @@ function silenceConsensus(hub) {
  *
  * Wraps PeerManager.buildEnvelope, which is the single place an outbound
  * envelope is signed. Restoring puts the original method back.
+ *
+ * A network-bound envelope carries two signatures: `sig` for verifiers that
+ * predate network binding and `net_sig` for those that check it. Each verifier
+ * reads only one of them, so both are corrupted; forging one alone would let
+ * the other kind of honest peer count the vote.
  */
 function forgeConsensusSignatures(hub) {
     const pm = hub && hub.peerManager;
@@ -84,6 +89,7 @@ function forgeConsensusSignatures(hub) {
         const env = orig.call(this, type, data);
         if (env && env.sig && shouldForge(type)) {
             env.sig = corruptSignature(env.sig);
+            if (env.net_sig) env.net_sig = corruptSignature(env.net_sig);
             forged++;
         }
         return env;
