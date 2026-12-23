@@ -34,6 +34,9 @@ const GATES = Object.freeze({
 // stuck bundle from the chain while the failure is being observed. The announce retry is
 // short for the opposite reason: three of them fit inside the observation window.
 const HUB_ENV = Object.freeze({
+    // Keep the peer network-binding gate unarmed as on mainnet, so this drill exercises
+    // the mainnet mixed-version path.
+    REGTEST_ENVELOPE_NETWORK_BINDING_AT: 'off',
     P2P_MAX_PAYLOAD: String(PAYLOAD_LIMIT),
     ANCHOR_INTERVAL_MS: '600000000',
     ANCHOR_STARTUP_FLUSH_MS: '0',
