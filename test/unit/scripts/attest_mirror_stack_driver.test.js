@@ -25,6 +25,7 @@ const ROOT = path.resolve(__dirname, '..', '..', '..')
 const DRIVER = path.join(ROOT, 'bin', 'attest-mirror-stack-driver.sh')
 const BF6 = 'test/attestMirror/barrier_family/bf6_producer_follower_parity.test.js'
 const VIEW_CHANGE = 'test/attestMirror/view_change/mixed_fleet_view_change.test.js'
+const ROW_ROOT_ROLL = 'test/attestMirror/row_root_roll/row_root_rolling_upgrade.test.js'
 const NODEPROOF = 'test/federation/multi_hub_node_proof.test.js'
 const NODEPROOF_OVERRIDE = path.join(ROOT, 'test', 'federation', 'compose.nodeproof.yml')
 const { GENESIS_VERIFIERS } = require('../../helpers/nodeProofIdentities')
@@ -176,6 +177,73 @@ function registerMixedLegTests () {
             const text = fs.readFileSync(DRIVER, 'utf8')
             assert.strictEqual(text.split('if is_mixed_leg; then').length - 1, 3, 'create, run and remove all gate on is_mixed_leg')
             assert.ok(text.includes('view_change_leg=' + VIEW_CHANGE))
+        } finally {
+            fs.rmSync(f.root, { recursive: true, force: true })
+        }
+    })
+}
+
+function runRollPhase (f, phase, refs) {
+    // A stand-in for node records the checkout calls, so no repository is cloned.
+    const nodeBin = path.join(f.bin, 'fake-node')
+    writeExecutable(nodeBin, '#!/bin/sh\nshift\nprintf "prepare %s\\n" "$*" >> "$FAKE_DRIVER_LOG"\n')
+    return spawnSync(DRIVER, [phase, '--stack', 'am-proof-1', '--slot', '0', '--leg', ROW_ROOT_ROLL], {
+        cwd: ROOT,
+        env: Object.assign({}, process.env, {
+            ATTEST_MIRROR_STACK_ROOT: f.root,
+            ATTEST_MIRROR_NODE_BIN: nodeBin,
+            FAKE_DOCKER_MODE: 'clean',
+            FAKE_DOCKER_STATE: f.dockerState,
+            FAKE_DRIVER_LOG: f.log,
+            FAKE_EXPECTED_PROJECT: 'xca71',
+            ROOT_ROLL_OLD_REF: '',
+            ROOT_ROLL_NEW_REF: '',
+            ROOT_ROLL_FLUSH_OLD_QUORUM: '',
+            PATH: f.bin + path.delimiter + process.env.PATH,
+        }, refs),
+        encoding: 'utf8',
+    })
+}
+
+function registerRowRootRollTests () {
+    it('prepares one hub tree per named release for the rolling-upgrade leg, passes both, and removes both', function () {
+        const f = fixture()
+        try {
+            const refs = { ROOT_ROLL_OLD_REF: 'v1.0.9', ROOT_ROLL_NEW_REF: 'fix-branch' }
+            const up = runRollPhase(f, 'up', refs)
+            assert.strictEqual(up.status, 0, up.stderr)
+            const made = logLines(f).filter((line) => line.startsWith('prepare create'))
+            assert.strictEqual(made.length, 2, made.join('\n'))
+            assert.match(made[0], /--stack am-proof-1-root-old .*--ref v1\.0\.9$/)
+            assert.match(made[1], /--stack am-proof-1-root-new .*--ref fix-branch$/)
+
+            const run = runRollPhase(f, 'run', refs)
+            assert.strictEqual(run.status, 0, run.stderr)
+            const args = fs.readFileSync(f.log, 'utf8')
+            assert.match(args, /ROOT_ROLL_OLD_HUB_ROOT=\S*\/xca71\/bf6-mixed\/am-proof-1-root-old /)
+            assert.match(args, /ROOT_ROLL_NEW_HUB_ROOT=\S*\/xca71\/bf6-mixed\/am-proof-1-root-new /)
+            assert.doesNotMatch(args, /BF6_MIXED_HUB_ROOT=/)
+
+            const down = runRollPhase(f, 'down', refs)
+            assert.strictEqual(down.status, 0, down.stderr)
+            const removed = logLines(f).filter((line) => line.startsWith('prepare remove'))
+            assert.deepStrictEqual(removed.map((line) => line.split('--stack ')[1]), ['am-proof-1-root-old', 'am-proof-1-root-new'])
+        } finally {
+            fs.rmSync(f.root, { recursive: true, force: true })
+        }
+    })
+
+    it('defaults the old release to v1.0.10 and the new one to the hub the stack was built from', function () {
+        const f = fixture()
+        try {
+            const up = runRollPhase(f, 'up', {})
+            assert.strictEqual(up.status, 0, up.stderr)
+            const made = logLines(f).filter((line) => line.startsWith('prepare create'))
+            assert.strictEqual(made.length, 1, made.join('\n'))
+            assert.match(made[0], /--ref v1\.0\.10$/)
+            const run = runRollPhase(f, 'run', {})
+            assert.strictEqual(run.status, 0, run.stderr)
+            assert.match(fs.readFileSync(f.log, 'utf8'), /ROOT_ROLL_NEW_HUB_ROOT= /)
         } finally {
             fs.rmSync(f.root, { recursive: true, force: true })
         }
@@ -380,6 +448,7 @@ function registerHubFailoverPortTests () {
 describe('attest-mirror concrete stack driver', function () {
     registerPhaseTests()
     registerMixedLegTests()
+    registerRowRootRollTests()
     registerVolumeSweepTests()
     registerLookupScopeTests()
     registerSeedAndPathTests()

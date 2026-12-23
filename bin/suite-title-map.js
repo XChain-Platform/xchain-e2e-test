@@ -43,6 +43,7 @@ const MOCHA_BIN = process.env.MOCHA_BIN
     : path.join(REPO_ROOT, 'node_modules', '.bin', 'mocha');
 const LIVE_RAIL_WITHOUT_INITIAL_CHECK = new Set([
     'test:attest-mirror',
+    'test:attest-mirror:row-root-roll',
     'test:attest-mirror:view-change',
     'test:federation:dex',
     'test:integration',

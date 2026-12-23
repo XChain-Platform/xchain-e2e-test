@@ -57,6 +57,31 @@ describe('BF6 mixed hub checkout preparer', function () {
         }
     })
 
+    it('checks out a named ref, records it, and removes that checkout even after the ref moves', function () {
+        const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'bf6-mixed-checkout-'))
+        const head = execFileSync('git', ['-C', BUILD_HUB, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
+        const config = { workspace, stack: 'am-unit-ref', buildHub: BUILD_HUB, source: BUILD_HUB, ref: 'HEAD' }
+        try {
+            const root = prep.createMixedCheckout(config)
+            const hub = path.join(root, 'xchain-hub')
+            assert.strictEqual(execFileSync('git', ['-C', hub, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), head)
+            assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(root, prep.MARKER), 'utf8')),
+                { version: 1, stack: 'am-unit-ref', revision: head, ref: 'HEAD' })
+            assert.strictEqual(prep.removeMixedCheckout({ workspace, stack: 'am-unit-ref' }), true)
+            assert.strictEqual(fs.existsSync(root), false)
+        } finally {
+            fs.rmSync(workspace, { recursive: true, force: true })
+        }
+    })
+
+    it('passes a full commit id through and refuses a ref git would read as an option', function () {
+        const absent = 'f'.repeat(40)
+        assert.strictEqual(prep.resolveRevision(BUILD_HUB, absent, () => assert.fail('no upstream read is needed')), absent)
+        assert.throws(() => prep.resolveRevision(BUILD_HUB, '--upload-pack=x', () => ''), /unsafe hub source ref/)
+        const parsed = prep.parseArgs(['create', '--workspace', 'w', '--stack', 's', '--build-hub', 'h', '--ref', 'v1.0.10'])
+        assert.strictEqual(parsed.config.ref, 'v1.0.10')
+    })
+
     it('refuses an unmarked directory instead of deleting an unknown tree', function () {
         const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'bf6-mixed-checkout-'))
         const paths = prep.targetPaths(workspace, 'am-unit-2')

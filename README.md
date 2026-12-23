@@ -173,6 +173,48 @@ says so; it never overwrites real content. Remove a symlink it created with
 | Actions | ~226 | Full action tests against live regtest (ISSUE, SEND, MINT, etc.) |
 | **Total** | **~1777+** | |
 
+### Row-root rolling upgrade
+
+`test/attestMirror/row_root_roll/row_root_rolling_upgrade.test.js` runs five hubs on hub release v1.0.10
+with a 64 KiB peer payload limit, archives 500 price rows as a row-root anchor on DOGE
+regtest, and shows that the announcement is too large for the peers. It then upgrades the
+hubs one at a time, author first, and shows that the stuck archive settles everywhere.
+
+Run it on a host that runs the attest-mirror stacks, through the platform's attest-mirror
+rail script with the leg named:
+
+```bash
+ROOT_ROLL_NEW_REF=<hub commit, tag or branch> \
+  <attest-mirror rail script> --id <run id> \
+  test/attestMirror/row_root_roll/row_root_rolling_upgrade.test.js
+```
+
+The leg is opt-in, like `test/attestMirror/view_change/`: `npm run test:attest-mirror` never
+walks its directory, so it runs only when named, either as above or with
+`npm run test:attest-mirror:row-root-roll`. Keep it out of the default list until the hub
+release that fixes oversize row-root announcements ships.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `ROOT_ROLL_OLD_REF` | `v1.0.10` | Hub source the fleet starts on. |
+| `ROOT_ROLL_NEW_REF` | the stack's own hub checkout | Hub source each hub upgrades to. |
+| `ATTEST_MIRROR_HUB_GIT_SOURCE` | the stack's own hub checkout | Repository the refs are read from. Set it when a ref is not pushed yet. |
+| `ROOT_ROLL_FLUSH_OLD_QUORUM` | unset | `1` also triggers the old publishers while they still form a quorum alone. That case can fail: the old release may anchor the stuck sequence again. |
+
+**Expected runtime:** not measured yet. Each case may take up to 4 hours before Mocha ends
+it, which is a ceiling and not an estimate. Replace this line with the time of the first
+passing run.
+
+| Case | What it proves |
+|---|---|
+| Frame precondition | Built by each release's own code, the 500-row announcement exceeds 64 KiB on the old release only, and the old sign request still fits. A run without this gap could not show the failure. |
+| Boot | The five hubs finalize checkpoints on the old release and hold a signing quorum by themselves. |
+| First anchor | The anchor is valid in row-root form on DOGE. Every follower closes the author's socket with code 1009, and followers log `Max payload size exceeded`. |
+| Stranded followers | After DOGE finality and three announce retries, every follower still holds the batch as `signed` and has no anchor transaction on the bundle's checkpoints. |
+| Each of five upgrades | The upgraded hub holds the stuck batch as `anchored`, checkpoints finalize on all five hubs, no upgraded hub sent an oversize frame, and no batch sequence has two anchors. |
+| After the roll | All five hubs hold the same batch, stamped the price rows alike, and compute the same next sequence. |
+| New batch | A second 500-row batch reaches quorum, anchors in row-root form and settles on every hub, including one restarted between signing and settling. |
+
 ## Dependencies
 
 ### Runtime

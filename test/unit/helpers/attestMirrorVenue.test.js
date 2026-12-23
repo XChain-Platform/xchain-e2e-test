@@ -546,6 +546,16 @@ describe('attestMirrorVenue: the ATTEST chain-response height every child gets',
         assert.strictEqual(seen.indexer0[CHAIN_RESPONSE_ENV], MIRROR_ERA_CHAIN_RESPONSE_HEIGHT)
     })
 
+    it('spawns hubs and indexers with the named regtest gates, under any overlay of their own', async () => {
+        const [rowRoot, fold] = ['XC_ANCHOR_ROW_ROOT_REGTEST_ACTIVATION', 'XC_ANCHOR_FOLD_REGTEST_ACTIVATION']
+        const { venue, seen } = capturingVenue({
+            regtestGates: { [rowRoot]: 0, [fold]: 0 }, hubExtraEnv: { [fold]: '7' }, indexerExtraEnv: { [fold]: '8' }
+        })
+        await spawnBoth(venue)
+        assert.deepStrictEqual([seen.hub0[rowRoot], seen.hub0[fold]], ['0', '7'])
+        assert.deepStrictEqual([seen.indexer0[rowRoot], seen.indexer0[fold]], ['0', '8'])
+    })
+
     it('carries a drill height to both children and leaves both unset for null', async () => {
         const named = capturingVenue({ chainResponseActivation: 750, indexerExtraEnv: { X_ONLY_HERE: '1' } })
         await spawnBoth(named.venue)
@@ -1248,6 +1258,9 @@ describe('attestMirrorVenue: reusable chain databases', function () {
         const { CHAIN_RESPONSE_ENV } = require('../../helpers/attestMirrorVenue')
         const { planGateRowRewrite } = require('../../helpers/attest_mirror_venue/gate_boot_record')
         const LEVER_ENV = 'XC_MIRROR_ADMISSION_ACTIVATION'
+        const ROW_ROOT_ENV = 'XC_ANCHOR_ROW_ROOT_REGTEST_ACTIVATION'
+        const FOLD_ENV = 'XC_ANCHOR_FOLD_REGTEST_ACTIVATION'
+        const GATE_ENVS = [CHAIN_RESPONSE_ENV, LEVER_ENV, ROW_ROOT_ENV, FOLD_ENV]
         const KEY = 'attest_chain_response_activation.ATTEST_CHAIN_RESPONSE_ACTIVATION'
         const TIP = 243
         // The indexer tree a default venue spawns, so the guard below is the one that boots.
@@ -1259,7 +1272,7 @@ describe('attestMirrorVenue: reusable chain databases', function () {
         let savedGateEnv
 
         beforeEach(() => {
-            savedGateEnv = [CHAIN_RESPONSE_ENV, LEVER_ENV].map((k) => [k, process.env[k]])
+            savedGateEnv = GATE_ENVS.map((k) => [k, process.env[k]])
             console.log = () => {}
         })
 
@@ -1272,7 +1285,7 @@ describe('attestMirrorVenue: reusable chain databases', function () {
 
         // The regtest gate map the indexer resolves under `env`, through its own registry.
         function gateMap(env) {
-            for (const k of [CHAIN_RESPONSE_ENV, LEVER_ENV]) {
+            for (const k of GATE_ENVS) {
                 if (env[k] === undefined) delete process.env[k]
                 else process.env[k] = env[k]
             }
@@ -1393,6 +1406,40 @@ describe('attestMirrorVenue: reusable chain databases', function () {
             await boot(table, gateMap({ [CHAIN_RESPONSE_ENV]: '9999999999', [LEVER_ENV]: '244' }))
         })
 
+        it('re-records every key a named gate variable arms, and still refuses a gate the venue did not name', async () => {
+            const regtestGates = { [ROW_ROOT_ENV]: 0, [FOLD_ENV]: 0 }
+            const env = { [CHAIN_RESPONSE_ENV]: '9999999999', [ROW_ROOT_ENV]: '0', [FOLD_ENV]: '0' }
+            const { REGTEST_ARMING } = require(path.join(src, 'protocol_changes', 'shared_rows.js'))
+            const foldKeys = Object.keys(REGTEST_ARMING).filter((k) => REGTEST_ARMING[k].env === FOLD_ENV)
+            assert.ok(foldKeys.length > 1, 'the fold variable arms several keys')
+
+            const named = await copiedStandingDb()
+            await assert.rejects(boot(await copiedStandingDb(), gateMap(env)), /gate height moved at or below applied tip/)
+            await venueOn(named, { regtestGates })['_rerecordChainResponseGate'](ix(0))
+            const heights = Object.fromEntries(named.rows.filter((r) => r.code === 'CONSENSUS_GATE_HEIGHT').map((r) => JSON.parse(r.data)))
+            for (const key of foldKeys) assert.strictEqual(heights[key], 0, key)
+            assert.strictEqual(heights['anchor_row_root_activation.ANCHOR_ROW_ROOT_ACTIVATION'], 0)
+            await boot(named, gateMap(env))
+
+            const partial = await copiedStandingDb()
+            await venueOn(partial, { regtestGates: { [ROW_ROOT_ENV]: 0 } })['_rerecordChainResponseGate'](ix(0))
+            await assert.rejects(boot(partial, gateMap(env)), /ANCHOR_FOLD_ACTIVATION/)
+        })
+
+        it('gives hubs and indexers one gate map, passes it to an attached venue, and refuses a value no reader takes', () => {
+            const { attachedCoinVenueOpts, resolveRegtestGates } = require('../../helpers/attestMirrorVenue')
+            const venue = new AttestMirrorVenue({ label: 'gate', hubDb: DB, regtestGates: { [ROW_ROOT_ENV]: 0 } })
+            assert.strictEqual(venue['_indexerExtraEnv'](0)[ROW_ROOT_ENV], '0')
+            venue.hubs = [{ index: 0 }]
+            assert.deepStrictEqual(attachedCoinVenueOpts(venue, { coin: 'dogecoin' }).regtestGates, { [ROW_ROOT_ENV]: '0' })
+            assert.strictEqual(resolveRegtestGates({}), null)
+            for (const bad of [{ [ROW_ROOT_ENV]: 'armed' }, { PATH: 0 }, { [CHAIN_RESPONSE_ENV]: 0 }, []]) {
+                assert.throws(() => resolveRegtestGates(bad), /attestMirrorVenue: /)
+            }
+            assert.throws(() => new AttestMirrorVenue({ label: 'gate', hubDb: DB, regtestGates: { XC_NO_SUCH_GATE: 0 } })['_armedGates'](0),
+                /arms no gate from XC_NO_SUCH_GATE/)
+        })
+
         it('leaves a venue indexer\'s own record untouched, so a reuse is a no-op', async () => {
             const table = eventsTable()
             await boot(table, gateMap({ [CHAIN_RESPONSE_ENV]: '9999999999' }))
@@ -1502,6 +1549,25 @@ describe('attestMirrorVenue: the per-hub code root (BF6 mixed-version seam)', fu
         assert.throws(() => resolveHubRepoRoots({ 5: ROOT }, 2, ROOT), /names hub 5 but the venue has 2 hubs/)
         assert.throws(() => resolveHubRepoRoots('/some/root', 2, ROOT), /must be \{index: root\} or an array/)
         assert.throws(() => new AttestMirrorVenue({ label: 'hubroots', hubCount: 2 }).hubRepoRoot(7), /no hub 7/)
+    })
+
+    it('moves a stopped hub to another tree and environment, and refuses a running, unknown or attached one', () => {
+        const spelled = path.join(ROOT, 'xchain-hub', '..')
+        const venue = new AttestMirrorVenue({
+            label: 'hubroots', hubCount: 2, hubRepoRoots: { 0: ROOT }, hubEnv: { 0: { KEPT: 'a', MOVED: 'a' } }
+        })
+        venue.hubs = [{ index: 0, proc: null }, { index: 1, proc: {} }]
+        venue.setHubRepoRoot(0, spelled)
+        assert.strictEqual(venue.hubRepoRoot(0), ROOT)
+        venue.setHubEnv(0, { MOVED: 'b' })
+        assert.deepStrictEqual(venue.hubEnv[0], { KEPT: 'a', MOVED: 'b' })
+        assert.throws(() => venue.setHubRepoRoot(0, os.tmpdir()), /has no xchain-hub\/src\/api\.js/)
+        assert.strictEqual(venue.hubRepoRoot(0), ROOT, 'a refused tree replaced the recorded one')
+        assert.throws(() => venue.setHubRepoRoot(1, ROOT), /stop hub 1 before you change the source tree/)
+        assert.throws(() => venue.setHubEnv(1, { A: 'b' }), /stop hub 1 before you change the environment/)
+        assert.throws(() => venue.setHubEnv(7, { A: 'b' }), /no hub 7/)
+        venue.attachHubs = true
+        assert.throws(() => venue.setHubEnv(0, { A: 'b' }), /belongs to the owner venue/)
     })
 
     it('has no effect on the indexers, which keep the venue root', () => {

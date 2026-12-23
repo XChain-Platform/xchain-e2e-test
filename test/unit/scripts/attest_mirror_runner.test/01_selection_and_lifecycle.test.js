@@ -48,6 +48,14 @@ function registerOptInTests () {
         assert.ok(!runner.listLegs(f.root, []).includes(optIn), 'a default list must not walk an opt-in directory')
         assert.ok(!runner.listLegs(f.root, ['test/attestMirror/*.test.js', 'test/attestMirror/barrier_family/*.test.js']).includes(optIn))
     })
+
+    it('keeps the row-root rolling upgrade leg out of the default and package-script lists', function () {
+        const root = path.resolve(__dirname, '..', '..', '..', '..')
+        const leg = path.join('test', 'attestMirror', 'row_root_roll', 'row_root_rolling_upgrade.test.js')
+        assert.deepStrictEqual(runner.listLegs(root, [leg]), [leg])
+        assert.ok(!runner.listLegs(root, []).includes(leg), 'a default list must not walk the row-root directory')
+        assert.ok(!runner.listLegs(root, ['test/attestMirror/*.test.js', 'test/attestMirror/barrier_family/*.test.js']).includes(leg))
+    })
 }
 
 function registerLifecycleTests () {

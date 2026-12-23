@@ -2092,7 +2092,8 @@ function attachedCoinVenueOpts(owner, opts) {
         indexerCount: o.indexerCount || 1,
         useEnvDecoderCredential: false,
         repoRoot:     owner.repoRoot,
-        chainResponseActivation: owner.chainResponseActivation
+        chainResponseActivation: owner.chainResponseActivation,
+        regtestGates: owner.regtestGates
     });
 }
 
@@ -2209,6 +2210,35 @@ const CHAIN_RESPONSE_ENV = 'XC_ATTEST_CHAIN_RESPONSE_REGTEST_ACTIVATION';
 const MIRROR_ERA_CHAIN_RESPONSE_HEIGHT = '9999999999';
 
 /**
+ * Other regtest gates a drill arms on every hub and indexer child: `{ENV: height}`, checked
+ * and stringified, or null when none is named. A value the readers refuse would leave a gate
+ * unarmed without a word, so only a block height passes. The chain-response gate keeps its
+ * own option, because its default is not "unset".
+ *
+ * @param {object|null|undefined} raw  `opts.regtestGates`
+ * @returns {object|null}
+ */
+function resolveRegtestGates(raw) {
+    if (raw === null || raw === undefined) return null;
+    if (typeof raw !== 'object' || Array.isArray(raw)) {
+        throw new Error('attestMirrorVenue: regtestGates must be {ENV: height}, got ' + JSON.stringify(raw));
+    }
+    const out = {};
+    for (const name of Object.keys(raw)) {
+        const height = String(raw[name]).trim();
+        if (name === CHAIN_RESPONSE_ENV) {
+            throw new Error('attestMirrorVenue: ' + name + ' is set through chainResponseActivation');
+        }
+        if (!/^XC_[A-Z0-9_]+$/.test(name) || !/^\d+$/.test(height)) {
+            throw new Error('attestMirrorVenue: regtestGates ' + name + '=' + JSON.stringify(raw[name]) +
+                ' is not a gate variable with a block height');
+        }
+        out[name] = height;
+    }
+    return Object.keys(out).length ? out : null;
+}
+
+/**
  * The venue's chain-response height, checked: the mirror-era default when unset, null to
  * leave the committed 0 (a chain-era drill), else a non-negative integer height.
  *
@@ -2275,6 +2305,8 @@ class AttestMirrorVenue {
      * @param opts.forwardS         ATTEST_RESPONSE_FORWARD_S_OVERRIDE (default 5)
      * @param opts.batchWindowS     ATTEST_BATCH_WINDOW_S_OVERRIDE (default 30)
      * @param opts.graces           { attestResponse, price, oracle } seconds, default 0 each
+     * @param opts.regtestGates     `{XC_..._REGTEST_ACTIVATION: height}`, further gates armed on
+     *                              every hub and indexer child. See resolveRegtestGates.
      * @param opts.inboundOnlyHubs  hub indexes given NO seed nodes, so every connection they
      *                              hold is inbound through their proxy and a gossip delay on
      *                              them is total. See P2pDelayProxy.
@@ -2355,6 +2387,9 @@ class AttestMirrorVenue {
         // The ATTEST chain-response gate height every hub and indexer child gets, mirror era by
         // default (see withChainResponseEnv); null leaves the committed regtest 0.
         this.chainResponseActivation = resolveChainResponseActivation(opts.chainResponseActivation);
+        // Further regtest gates, one map for the whole venue so its hubs and indexers cannot
+        // disagree on a height; an explicit overlay still wins. See resolveRegtestGates.
+        this.regtestGates = resolveRegtestGates(opts.regtestGates);
         // Lower-only knobs; a caller raising the round timeout must raise the
         // request-seen window with it, so the venue refuses that below.
         this.attestationPollMs = opts.attestationPollMs === undefined
@@ -2611,7 +2646,7 @@ class AttestMirrorVenue {
             // The per-index overlay (see `hubEnv`) layers over the venue-wide one only when
             // this hub has one, so an unset venue passes exactly the object it always did.
             extraEnv: withChainResponseEnv(this.chainResponseActivation,
-                hubExtraEnvFor(this.hubExtraEnv, this.hubEnv, i)),
+                mergeIndexerExtraEnv(this.regtestGates, hubExtraEnvFor(this.hubExtraEnv, this.hubEnv, i))),
             path: process.env.PATH,
             home: process.env.HOME
         });
@@ -3069,31 +3104,50 @@ class AttestMirrorVenue {
     // The extraEnv indexer `i` is spawned with, read by the gate rewrite as well.
     ['_indexerExtraEnv'](i) {
         return withChainResponseEnv(this.chainResponseActivation,
-            mergeIndexerExtraEnv(this.indexerExtraEnv, indexerEnvOverlay(this.indexerEnv, i)));
+            mergeIndexerExtraEnv(this.regtestGates,
+                mergeIndexerExtraEnv(this.indexerExtraEnv, indexerEnvOverlay(this.indexerEnv, i))));
     }
 
-    // The chain-response gate key and the height indexer `i` boots it under, resolved by the
-    // spawned indexer tree's own arming rule; null when its spawn leaves the committed value.
-    ['_chainResponseGate'](i) {
-        const raw = (this['_indexerExtraEnv'](i) || {})[CHAIN_RESPONSE_ENV];
-        if (raw === undefined) return null;
+    // The gates this venue arms by name (the chain-response one and `regtestGates`) and the
+    // height indexer `i` boots each under, resolved by the spawned indexer tree's own arming
+    // rule. One variable may arm several registry keys, and a gate whose spawn leaves the
+    // committed value is not listed.
+    ['_armedGates'](i) {
+        const env = this['_indexerExtraEnv'](i) || {};
+        const names = [CHAIN_RESPONSE_ENV, ...Object.keys(this.regtestGates || {})]
+            .filter((name) => env[name] !== undefined);
+        if (!names.length) return [];
         const src = path.join(this.repoRoot, 'xchain-indexer', 'src');
         const { REGTEST_ARMING } = require(path.join(src, 'protocol_changes', 'shared_rows.js'));
         const { regtestHeight } = require(path.join(src, 'protocol_changes', 'regtest_env.js'));
-        const key = Object.keys(REGTEST_ARMING).find((k) => REGTEST_ARMING[k].env === CHAIN_RESPONSE_ENV);
-        const rule = key ? REGTEST_ARMING[key] : null;
-        if (!rule || !rule.keys.includes(String(this.network))) return null;
-        const height = regtestHeight(raw, rule.armedHeight, rule.label, rule.env);
-        if (height === null) return null;
-        return { key, height, canonical: require(path.join(src, 'consensus_rules_digest.js')).canonical };
+        const { canonical } = require(path.join(src, 'consensus_rules_digest.js'));
+        const network = String(this.network);
+        const slots = [network, chainCodeOf(this.coin) + ':' + network];
+        const gates = [];
+        for (const name of names) {
+            const keys = Object.keys(REGTEST_ARMING).filter((key) => REGTEST_ARMING[key].env === name);
+            if (!keys.length && name !== CHAIN_RESPONSE_ENV) {
+                throw new Error('attestMirrorVenue: the indexer tree arms no gate from ' + name);
+            }
+            for (const key of keys) {
+                const rule = REGTEST_ARMING[key];
+                if (!rule.keys.some((slot) => slots.includes(slot))) continue;
+                const height = regtestHeight(env[name], rule.armedHeight, rule.label, rule.env);
+                if (height !== null) gates.push({ key, height, canonical });
+            }
+        }
+        return gates;
     }
 
-    // Re-record only the chain-response row of the copied gate boot record at the height this
-    // indexer boots under, so its boot guard still refuses any other gate moved at or below the
-    // copied tip. A record already holding that height, as a venue indexer's own does, is left alone.
+    // Re-record only the rows of the gates this venue arms by name in the copied gate boot
+    // record, at the heights this indexer boots under, so its boot guard still refuses any
+    // other gate moved at or below the copied tip. A record already holding those heights, as
+    // a venue indexer's own does, is left alone.
     async ['_rerecordChainResponseGate'](ix) {
-        const gate = this['_chainResponseGate'](ix.index);
-        if (!gate) return;
+        for (const gate of this['_armedGates'](ix.index)) await this['_rerecordGate'](ix, gate);
+    }
+
+    async ['_rerecordGate'](ix, gate) {
         const db = '`' + ident(ix.indexerDbName, 'database name') + '`.events';
         const rows = await this['_conn'].query(
             'SELECT code, data, witness_hash FROM ' + db + ' WHERE code IN (?, ?) ORDER BY id', GATE_BOOT_CODES);
@@ -3118,7 +3172,7 @@ class AttestMirrorVenue {
         }
         console.log('attestMirrorVenue[' + this.label + ']: re-recorded ' + gate.key + ' (' + JSON.stringify(plan.from) +
                     ' -> ' + gate.height + ') in the gate boot record of ' + ix.indexerDbName + ', so indexer ' +
-                    ix.index + ' boots under its chain-response height and every other gate stays checked.');
+                    ix.index + ' boots under that height and every gate the venue did not arm stays checked.');
     }
 
     async ['_spawnIndexer'](i) {
@@ -3693,6 +3747,35 @@ class AttestMirrorVenue {
         const root = this.hubRepoRoots[i];
         if (root === undefined) throw new Error('attestMirrorVenue: no hub ' + i);
         return root;
+    }
+
+    /**
+     * Point a STOPPED hub at another source tree, so its next `startHub` is an upgrade: same
+     * database, key, ports and proxy, different code. Refused while the hub runs, because the
+     * recorded root would then name bytes the live process is not running.
+     */
+    setHubRepoRoot(i, root) {
+        this['_assertHubStopped'](i, 'change the source tree');
+        this.hubRepoRoots[i] = resolveHubRepoRoots({ [i]: root }, this.hubCount, this.repoRoot)[i];
+    }
+
+    /**
+     * Layer `overlay` over a STOPPED hub's own environment for its next `startHub`. It serves
+     * settings that only exist once the hubs are up, such as the URL of an indexer that
+     * follows them.
+     */
+    setHubEnv(i, overlay) {
+        this['_assertHubStopped'](i, 'change the environment');
+        this.hubEnv = Object.assign({}, this.hubEnv, {
+            [i]: mergeIndexerExtraEnv(indexerEnvOverlay(this.hubEnv, i), overlay) || {}
+        });
+    }
+
+    ['_assertHubStopped'](i, action) {
+        const hub = this.hubs[i];
+        if (!hub) throw new Error('attestMirrorVenue: no hub ' + i);
+        if (this.attachHubs) throw new Error('attestMirrorVenue: hub ' + i + ' belongs to the owner venue');
+        if (hub.proc) throw new Error('attestMirrorVenue: stop hub ' + i + ' before you ' + action);
     }
 
     /**
@@ -4509,6 +4592,7 @@ module.exports = {
     hubExtraEnvFor,
     withChainResponseEnv,
     resolveChainResponseActivation,
+    resolveRegtestGates,
     CHAIN_RESPONSE_ENV,
     MIRROR_ERA_CHAIN_RESPONSE_HEIGHT,
     planPorts,

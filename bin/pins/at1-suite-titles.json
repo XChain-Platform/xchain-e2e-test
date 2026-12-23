@@ -5041,6 +5041,9 @@
     "test:attest-mirror": {
       "notRun": "drives a live rail"
     },
+    "test:attest-mirror:row-root-roll": {
+      "notRun": "drives a live rail"
+    },
     "test:attest-mirror:view-change": {
       "notRun": "drives a live rail"
     },
