@@ -59,6 +59,40 @@ function hasCommit (repo, revision) {
     }
 }
 
+// The commit `ref` names, resolved before anything is cloned: a branch keeps its short name
+// only in the repository it lives in, and a clone sees it as a remote branch.
+function resolveRevision (source, ref, upstream) {
+    assert.match(ref, /^[A-Za-z0-9][A-Za-z0-9._/-]*$/, 'unsafe hub source ref ' + ref)
+    const local = isCheckout(source, true)
+    if (local) {
+        for (const name of [ref, 'refs/remotes/origin/' + ref]) {
+            try {
+                return git(['-C', source, 'rev-parse', '--verify', '--quiet', name + '^{commit}'])
+            } catch (_) { /* the next spelling may resolve */ }
+        }
+    }
+    if (/^[0-9a-f]{40}$/.test(ref)) return ref
+    const remote = local ? upstream() : source
+    const lines = git(['ls-remote', remote, ref, ref + '^{}']).split('\n').filter(Boolean)
+    // An annotated tag lists its own object first and the commit it peels to second.
+    const chosen = lines.find(line => line.endsWith('^{}')) || lines[0]
+    assert.ok(chosen, 'hub source ref ' + ref + ' is in neither ' + source + ' nor ' + remote)
+    return chosen.split('\t')[0]
+}
+
+// A shallow source lacks older commits and a clone lacks unadvertised ones, so ask the
+// source for the one commit and then the hub's declared upstream.
+function fetchCommit (hub, source, upstream, revision) {
+    if (hasCommit(hub, revision)) return
+    for (const from of [() => source, upstream]) {
+        try {
+            git(['-C', hub, 'fetch', '--quiet', '--depth', '1', from(), revision])
+        } catch (_) { /* the next remote may hold it */ }
+        if (hasCommit(hub, revision)) return
+    }
+    throw new Error('hub commit ' + revision + ' is in neither ' + source + ' nor the hub upstream')
+}
+
 function targetPaths (workspace, stack) {
     assert.match(stack, /^[a-zA-Z0-9_-]+$/, 'unsafe attest-mirror stack id')
     const parent = path.resolve(workspace, 'bf6-mixed')
@@ -73,21 +107,20 @@ function createMixedCheckout (config) {
     const modules = path.resolve(config.modules || path.join(buildHub, 'node_modules'))
     assert.ok(fs.existsSync(modules), modules + ' does not exist; the mixed hub needs installed dependencies')
     const source = repositorySource(buildHub, config.source)
+    const upstream = () => upstreamRepository(buildHub)
+    const revision = config.ref ? resolveRevision(source, config.ref, upstream) : MIXED_HUB_REVISION
 
     fs.mkdirSync(paths.parent, { recursive: true })
     try {
         // Persisted in the clone so no detached auto-gc writes into the tree while it is removed.
         git(['clone', '--config', 'gc.auto=0', '--config', 'maintenance.auto=false', '--no-checkout', '--quiet', source, paths.hub])
-        // A shallow source (the CI venue's depth-1 sibling clone) lacks the pinned
-        // commit, so fetch that one commit from the hub's declared upstream.
-        if (!hasCommit(paths.hub, MIXED_HUB_REVISION)) {
-            git(['-C', paths.hub, 'fetch', '--quiet', '--depth', '1', upstreamRepository(buildHub), MIXED_HUB_REVISION])
-        }
-        git(['-C', paths.hub, 'checkout', '--detach', '--quiet', MIXED_HUB_REVISION])
+        fetchCommit(paths.hub, source, upstream, revision)
+        git(['-C', paths.hub, 'checkout', '--detach', '--quiet', revision])
         const head = git(['-C', paths.hub, 'rev-parse', 'HEAD'])
-        assert.strictEqual(head, MIXED_HUB_REVISION, 'mixed hub checkout resolved to the wrong revision')
+        assert.strictEqual(head, revision, 'mixed hub checkout resolved to the wrong revision')
         fs.symlinkSync(fs.realpathSync(modules), path.join(paths.hub, 'node_modules'), 'dir')
-        fs.writeFileSync(paths.marker, JSON.stringify({ version: 1, stack: config.stack, revision: head }) + '\n')
+        fs.writeFileSync(paths.marker, JSON.stringify(Object.assign(
+            { version: 1, stack: config.stack, revision: head }, config.ref ? { ref: config.ref } : {})) + '\n')
         return paths.root
     } catch (error) {
         if (fs.existsSync(paths.root)) fs.rmSync(paths.root, { recursive: true, force: true })
@@ -101,7 +134,9 @@ function removeMixedCheckout (config) {
     assert.ok(fs.existsSync(paths.marker), paths.root + ' has no BF6 checkout marker; refusing to remove it')
     const marker = JSON.parse(fs.readFileSync(paths.marker, 'utf8'))
     assert.strictEqual(marker.stack, config.stack, paths.marker + ' belongs to a different stack')
-    assert.strictEqual(marker.revision, MIXED_HUB_REVISION, paths.marker + ' names an unexpected revision')
+    // A checkout made from a ref records it, because the ref may have moved since.
+    if (marker.ref) assert.match(String(marker.revision), /^[0-9a-f]{40}$/, paths.marker + ' names no revision')
+    else assert.strictEqual(marker.revision, MIXED_HUB_REVISION, paths.marker + ' names an unexpected revision')
     // Delete the checkout first and the marker last. A recursive delete that fails
     // midway (a late git writer, a busy filesystem) must leave the marker so the
     // retry still passes the safety check instead of failing as an unmarked tree.
@@ -129,6 +164,7 @@ function parseArgs (argv) {
             workspace: values.workspace,
             stack: values.stack,
             buildHub: values['build-hub'],
+            ref: values.ref,
             source: process.env.ATTEST_MIRROR_HUB_GIT_SOURCE,
             modules: process.env.ATTEST_MIRROR_HUB_NODE_MODULES,
         },
@@ -149,6 +185,7 @@ module.exports = {
     MARKER,
     isCheckout,
     repositorySource,
+    resolveRevision,
     targetPaths,
     createMixedCheckout,
     removeMixedCheckout,

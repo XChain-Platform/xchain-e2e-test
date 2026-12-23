@@ -47,12 +47,21 @@ build_hub=${repo_root}/../xchain-hub
 mixed_root=${stack_dir}/bf6-mixed/${stack}
 bf6_leg=test/attestMirror/barrier_family/bf6_producer_follower_parity.test.js
 view_change_leg=test/attestMirror/view_change/mixed_fleet_view_change.test.js
+row_root_roll_leg=test/attestMirror/row_root_roll/row_root_rolling_upgrade.test.js
+row_root_old_ref=${ROOT_ROLL_OLD_REF:-v1.0.10}
+row_root_new_ref=${ROOT_ROLL_NEW_REF:-}
 nodeproof_leg=test/federation/multi_hub_node_proof.test.js
 nodeproof_override=${repo_root}/test/federation/compose.nodeproof.yml
 
 # The legs that run a mixed fleet and need the prepared previous-release hub tree.
 is_mixed_leg() {
     [ "$leg" = "$bf6_leg" ] || [ "$leg" = "$view_change_leg" ]
+}
+
+# The leg that upgrades a running fleet needs one hub tree per release it runs. With no
+# new ref named, the upgraded hubs run the hub source the stack was built from.
+is_row_root_roll_leg() {
+    [ "$leg" = "$row_root_roll_leg" ]
 }
 
 is_doge_federation_leg() {
@@ -283,6 +292,14 @@ case "$phase" in
             "$node_bin" "${repo_root}/bin/prepare-bf6-mixed-hub.js" create \
                 --workspace "$stack_dir" --stack "$stack" --build-hub "$build_hub"
         fi
+        if is_row_root_roll_leg; then
+            "$node_bin" "${repo_root}/bin/prepare-bf6-mixed-hub.js" create \
+                --workspace "$stack_dir" --stack "${stack}-root-old" --build-hub "$build_hub" --ref "$row_root_old_ref"
+            if [ -n "$row_root_new_ref" ]; then
+                "$node_bin" "${repo_root}/bin/prepare-bf6-mixed-hub.js" create \
+                    --workspace "$stack_dir" --stack "${stack}-root-new" --build-hub "$build_hub" --ref "$row_root_new_ref"
+            fi
+        fi
         ;;
     ready)
         set -a
@@ -309,6 +326,15 @@ case "$phase" in
             "${ATTEST_MIRROR_STACK_ROOT}/run-leg.sh" "$stack" "$number" "$venue_base" "$leg" \
                 EXPLORER_API_PORT="${ATTEST_MIRROR_EXPLORER_PORT:-46599}" E2E_STAKE_TEARDOWN=off \
                 BF6_MIXED_HUB_ROOT="$mixed_root"
+        elif is_row_root_roll_leg; then
+            new_hub_root=
+            if [ -n "$row_root_new_ref" ]; then
+                new_hub_root="${mixed_root}-root-new"
+            fi
+            "${ATTEST_MIRROR_STACK_ROOT}/run-leg.sh" "$stack" "$number" "$venue_base" "$leg" \
+                EXPLORER_API_PORT="${ATTEST_MIRROR_EXPLORER_PORT:-46599}" E2E_STAKE_TEARDOWN=off \
+                ROOT_ROLL_OLD_HUB_ROOT="${mixed_root}-root-old" ROOT_ROLL_NEW_HUB_ROOT="$new_hub_root" \
+                ROOT_ROLL_FLUSH_OLD_QUORUM="${ROOT_ROLL_FLUSH_OLD_QUORUM:-}"
         else
             "${ATTEST_MIRROR_STACK_ROOT}/run-leg.sh" "$stack" "$number" "$venue_base" "$leg" \
                 EXPLORER_API_PORT="${ATTEST_MIRROR_EXPLORER_PORT:-46599}" E2E_STAKE_TEARDOWN=off
@@ -322,6 +348,12 @@ case "$phase" in
         if is_mixed_leg; then
             "$node_bin" "${repo_root}/bin/prepare-bf6-mixed-hub.js" remove \
                 --workspace "$stack_dir" --stack "$stack" || down_status=$?
+        fi
+        if is_row_root_roll_leg; then
+            for tree in root-old root-new; do
+                "$node_bin" "${repo_root}/bin/prepare-bf6-mixed-hub.js" remove \
+                    --workspace "$stack_dir" --stack "${stack}-${tree}" || down_status=$?
+            done
         fi
         test -z "$(docker ps -aq --filter "label=com.docker.compose.project=${project}")" || down_status=$?
         test -z "$(docker volume ls -q --filter "label=com.docker.compose.project=${project}")" || down_status=$?

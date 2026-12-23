@@ -27,6 +27,7 @@ const LEG_DIRS = [
 // leg that needs extra venue setup stays out of every default run.
 const OPT_IN_LEG_DIRS = [
     path.join('test', 'attestMirror', 'view_change'),
+    path.join('test', 'attestMirror', 'row_root_roll'),
 ]
 const namedLegDir = (dir) => LEG_DIRS.includes(dir) || OPT_IN_LEG_DIRS.includes(dir)
 
