@@ -180,11 +180,12 @@ with a 64 KiB peer payload limit, archives 500 price rows as a row-root anchor o
 regtest, and shows that the announcement is too large for the peers. It then upgrades the
 hubs one at a time, author first, and shows that the stuck archive settles everywhere.
 
-Run it from the platform root, on a host that runs the attest-mirror stacks:
+Run it on a host that runs the attest-mirror stacks, through the platform's attest-mirror
+rail script with the leg named:
 
 ```bash
 ROOT_ROLL_NEW_REF=<hub commit, tag or branch> \
-  claude/scripts/rail-act-attest-mirror.sh --id <run id> \
+  <attest-mirror rail script> --id <run id> \
   test/attestMirror/row_root_roll/row_root_rolling_upgrade.test.js
 ```
 
