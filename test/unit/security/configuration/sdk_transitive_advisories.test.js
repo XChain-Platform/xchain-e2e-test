@@ -41,7 +41,10 @@ const lock = require(path.join(root, 'package-lock.json'));
 // (GHSA-f23p-vx2j-j53r), the proxy helper forwarding response headers the
 // Connection header named for removal (GHSA-79qm-7rj5-m7r9), and
 // algorithmic-complexity DoS in the language middleware
-// (GHSA-54fx-42gc-7vw4). Also inside the declared range (^4.11.4).
+// (GHSA-54fx-42gc-7vw4). Later 4.x releases closed further routing and
+// middleware bypasses, the last of them the AWS Lambda adapters trusting the
+// Host header (GHSA-fchq-xxfc-3c5m), so the floor is 4.13.26. Also inside the
+// declared range (^4.11.4).
 //
 // Both were invisible to the shared guard because an override alone does
 // not move an entry npm has already locked: npm re-resolves a lock entry
@@ -50,7 +53,7 @@ const lock = require(path.join(root, 'package-lock.json'));
 // than trusting the pin.
 const advisories = [
     { name: '@hono/node-server', minSafe: [2, 1, 8], majorSeries: 2 },
-    { name: 'hono',              minSafe: [4, 12, 34], majorSeries: 4 }
+    { name: 'hono',              minSafe: [4, 13, 26], majorSeries: 4 }
 ];
 
 // Compares dotted numeric version triples without pulling in semver.
