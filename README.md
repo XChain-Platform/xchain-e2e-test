@@ -143,8 +143,8 @@ says so; it never overwrites real content. Remove a symlink it created with
 | `npm run test:perf` | Performance tests with custom reporter (18 tests) |
 | `npm run test:perf:actions` | Performance-instrumented action tests (315 tests) |
 | `npm run test:perf:e2e` | Performance-instrumented E2E tests (38 tests) |
-| `npm run test:mutate` | Mutation testing, Phase 1 (unit tests only) |
-| `npm run test:mutate:integration` | Mutation testing, Phase 2 (unit + stubbed integration; the Docker-backed live suites are excluded so the score is host-independent) |
+| `npm run test:mutate` | Mutation testing, Phase 1 (unit tests only; sibling checkouts are required) |
+| `npm run test:mutate:integration` | Mutation testing, Phase 2 (unit + stubbed integration; sibling checkouts are required and Docker-backed live suites are excluded) |
 | `npm run perf:gate` | CI performance gate check |
 | `npm run perf:report` | Generate performance report |
 | `npm run mutate:report` | Generate mutation testing report |

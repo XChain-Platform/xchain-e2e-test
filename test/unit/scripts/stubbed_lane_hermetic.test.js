@@ -69,6 +69,21 @@ function reachableFrom(entry) {
 
 describe('stubbed integration lane stays hermetic', () => {
 
+    it('places both mutation sandboxes beside the repo with sibling skips forbidden', async () => {
+        const phase1 = (await import(pathToFileURL(path.join(REPO_ROOT, 'stryker.config.mjs')).href)).default
+        const phase2 = (await import(pathToFileURL(path.join(REPO_ROOT, 'test', 'mutation', 'stryker.phase2.config.mjs')).href)).default
+        const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'))
+
+        assert.strictEqual(phase1.inPlace, undefined)
+        assert.strictEqual(phase2.inPlace, undefined)
+        assert.strictEqual(phase1.tempDirName, '..')
+        assert.strictEqual(phase2.tempDirName, '..')
+        for (const name of ['test:mutate', 'test:mutate:integration', 'test:mutate:dry-run']) {
+            assert.match(pkg.scripts[name], /^env XCHAIN_REQUIRE_SIBLINGS=1 /,
+                name + ' permits sibling-dependent suites to skip')
+        }
+    })
+
     it('names only the pinned hermetic integration directories', () => {
         const { spec, ignore } = stubbedScriptConfig()
         assert.deepStrictEqual(spec, HERMETIC_SPECS)

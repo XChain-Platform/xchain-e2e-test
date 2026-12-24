@@ -17,6 +17,8 @@
  * the ones under test/integration/<dir>/, which exercise connectors and db.js
  * against mock fixtures and catch mutations unit tests alone may miss. That is
  * the same selection package.json declares as `test:integration:stubbed`.
+ * Creates its sandbox beside this repository so parity and unit suites resolve
+ * sibling checkouts from the same platform parent. The npm script requires them.
  *
  * The live suites are deliberately OUT: the top-level test/integration/*.test.js
  * roots AND the same-named test/integration/<root>.test/ directories holding
@@ -74,6 +76,6 @@ export default {
     low: 70,
     break: null,
   },
-  tempDirName: '.stryker-tmp',
+  tempDirName: '..',
   cleanTempDir: 'always',
 }

@@ -15,6 +15,8 @@
  *
  * Targets test infrastructure (src/ connectors, test/helpers/ including the
  * core transaction and crypto helpers) and runs unit tests to detect mutations.
+ * Creates its sandbox beside this repository so selected tests resolve sibling
+ * checkouts from the same platform parent. The npm scripts require them explicitly.
  *
  * Usage:
  *   npm run test:mutate            # full mutation run
@@ -47,6 +49,6 @@ export default {
     low: 70,
     break: null,
   },
-  tempDirName: '.stryker-tmp',
+  tempDirName: '..',
   cleanTempDir: 'always',
 }
