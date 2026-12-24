@@ -34,8 +34,8 @@ const pkg  = require(path.join(root, 'package.json'));
 const floors = {
     'fast-uri':             [3, 1, 5],
     'brace-expansion':      [5, 0, 9],
-    'minimatch':            [11, 0, 9],
-    'axios':                [1, 18, 0],
+    'minimatch':            [11, 0, 10],
+    'axios':                [1, 22, 0],
     'js-yaml':              [4, 3, 1],
     'serialize-javascript': [7, 0, 5],
     'shell-quote':          [1, 9, 0],
