@@ -25,7 +25,7 @@
  * 45 passing, while the same experiment on part 2's CHECKPOINT_COMMITMENT row went
  * red. That gap is what this file closes, in the shape the part 2 coverage already
  * uses (value equality against the canonical SoT, key-set shape, verdict agreement)
- * plus a whole-file byte grade so EVERY row in part 5 is guarded, not just this one.
+ * plus a whole-file byte grade so EVERY row in part 5 is guarded, not just this one. Part 6, the block's newest part, is graded the same way.
  *
  * Only xchain-indexer and xchain-sync carry train_gate.js; hub, sdk and explorer carry
  * the row and no resolver. The verdict case therefore drives BOTH resolvers over EVERY
@@ -73,16 +73,18 @@ const RESOLVERS = [
 // guard survives a layout move, and a checkout with neither FAILS naming both rather
 // than skipping, because a skipped twin guard is how a copy drifts without a red run.
 const PART = 'shared_rows_5.js';
-const CANONICAL_CANDIDATES = [
-    'xchain-indexer/src/protocol_changes/' + PART,
-    'xchain-indexer/src/consensus/gate_registry/' + PART
+// The last part of the block, graded for bytes beside it.
+const LAST_PART = 'shared_rows_6.js';
+const CANONICAL_DIRS = [
+    'xchain-indexer/src/protocol_changes/',
+    'xchain-indexer/src/consensus/gate_registry/'
 ];
-const COPY_PATHS = [
-    ['hub',           'xchain-hub/src/consensus/gate_registry/' + PART],
-    ['sync',          'xchain-sync/src/consensus/gate_registry/' + PART],
-    ['explorer',      'xchain-explorer/src/consensus/gate_registry/' + PART],
-    ['sdk',           'xchain-sdk/src/consensus/gate_registry/' + PART],
-    ['documentation', 'xchain-documentation/protocol/reference-impl/consensus/gate_registry/' + PART]
+const COPY_DIRS = [
+    ['hub',           'xchain-hub/src/consensus/gate_registry/'],
+    ['sync',          'xchain-sync/src/consensus/gate_registry/'],
+    ['explorer',      'xchain-explorer/src/consensus/gate_registry/'],
+    ['sdk',           'xchain-sdk/src/consensus/gate_registry/'],
+    ['documentation', 'xchain-documentation/protocol/reference-impl/consensus/gate_registry/']
 ];
 
 // Probe heights derived FROM the canonical map rather than written here, so a row added
@@ -171,21 +173,23 @@ function registerVerdictCase() {
     });
 }
 
-function registerByteTwinCase() {
-    it('shared_rows_5.js is byte-identical across the indexer canonical and all five copies', function () {
+function registerByteTwinCase(part) {
+    it(part + ' is byte-identical across the indexer canonical and all five copies', function () {
         // The cases above grade ONE row. This grades the whole part, which is what
         // frozen-twins.json actually registers: every other row in part 5
         // (TOKEN_POLICY_INHERITANCE_ACTIVATION, XCHAIN_BRIDGE_ACTIVATION) is a
         // consensus boundary too, and a value-level case per row would be added a cut
         // late every time. The consumers replace nothing: the require line, the header
         // and the SHARED-GATES block are the same bytes in all six checkouts.
-        const canonRel = CANONICAL_CANDIDATES.find((p) => fs.existsSync(path.join(ROOT, p)));
-        assert.ok(canonRel, 'the canonical ' + PART + ' resolved at neither '
-            + CANONICAL_CANDIDATES.map((p) => path.join(ROOT, p)).join(' nor '));
+        const candidates = CANONICAL_DIRS.map((dir) => dir + part);
+        const canonRel = candidates.find((p) => fs.existsSync(path.join(ROOT, p)));
+        assert.ok(canonRel, 'the canonical ' + part + ' resolved at neither '
+            + candidates.map((p) => path.join(ROOT, p)).join(' nor '));
         const canon = fs.readFileSync(path.join(ROOT, canonRel), 'utf8');
-        for (const [name, rel] of COPY_PATHS) {
+        for (const [name, dir] of COPY_DIRS) {
+            const rel = dir + part;
             const abs = path.join(ROOT, rel);
-            assert.ok(fs.existsSync(abs), name + ' is registered as a ' + PART + ' twin but ' + abs + ' does not exist');
+            assert.ok(fs.existsSync(abs), name + ' is registered as a ' + part + ' twin but ' + abs + ' does not exist');
             assert.strictEqual(fs.readFileSync(abs, 'utf8'), canon,
                 rel + ' drifted from the canonical ' + canonRel);
         }
@@ -196,5 +200,6 @@ describe('TRAIN_ACTIVATION cross-service parity (SHARED registry part 5)', funct
     registerValueEqualityCase();
     registerShapeCase();
     registerVerdictCase();
-    registerByteTwinCase();
+    registerByteTwinCase(PART);
+    registerByteTwinCase(LAST_PART);
 });
