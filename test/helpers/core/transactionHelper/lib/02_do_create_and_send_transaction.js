@@ -75,6 +75,7 @@ module.exports = {
         transactionState.verifiedUtxos = null
         transactionState.verifiedUtxosAddress = null
         const capture = opts && opts.capture ? opts.capture : null
+        const encoderExtra = opts && opts.feeQuote ? { feeQuote: opts.feeQuote } : {}
         let txPsbtHex = await encoderConnector.createTx(
             utxoListForEncoder, //utxoList - use cached confirmed UTXOs if available
             addressInfo["address"], //pubkey
@@ -95,7 +96,8 @@ module.exports = {
             // dropped tx that the tracker's 60s mempool poll hasn't yet
             // reconciled; see STALE-UTXO TRAP log).
             false,
-            (opts && opts.compress !== undefined) ? opts.compress : null
+            (opts && opts.compress !== undefined) ? opts.compress : null,
+            encoderExtra
         )
 
         const built = txPsbtHex
@@ -174,7 +176,8 @@ module.exports = {
                 // funding tx's redeem/witness scripts and reproduces it here, so a
                 // reveal that compressed when the funding tx did not would hash to
                 // different scripts and be unspendable.
-                (opts && opts.compress !== undefined) ? opts.compress : null
+                (opts && opts.compress !== undefined) ? opts.compress : null,
+                encoderExtra
             )
 
             spentTxPsbtHex = spentTxPsbtHex["psbt"]

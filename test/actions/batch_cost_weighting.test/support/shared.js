@@ -168,7 +168,10 @@ function deployCmd(code, gasLimit){
 // stack the helper injects nothing and the source's XCHAIN balance is metered instead.
 function wholeBatchFee(sats){
     if (!lane.feeDest) return { skipNativeFeeInjection: true }
-    return { skipNativeFeeInjection: true, customOutputs: [{ address: lane.feeDest, value: Math.ceil(sats) }] }
+    return {
+        skipNativeFeeInjection: true,
+        feeQuote: { address: lane.feeDest, amount: Math.ceil(sats) }
+    }
 }
 
 // The envelope lane, and the only lane the A2 pair can ride: 250 real ISSUE sub-commands

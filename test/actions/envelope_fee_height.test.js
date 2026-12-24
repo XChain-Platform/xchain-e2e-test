@@ -149,7 +149,7 @@ async function buildFeeSpikePair(){
     return await envelopeHelper.buildEnvelopePair(addr, {
         action: issueAction(tick),
         rawData: null,
-        customOutputs: [{ address: FEE_DEST, value: nativeFeeHelper.FLAT_FEE_SATS }]
+        feeQuote: { address: FEE_DEST, amount: nativeFeeHelper.FLAT_FEE_SATS }
     })
 }
 
@@ -206,7 +206,7 @@ describe('Taproot Envelope fee lifecycle across a block gap (§3.5)', function (
         const pair = await envelopeHelper.buildEnvelopePair(addr, {
             action: issueAction(tick),
             rawData: null,
-            customOutputs: [{ address: FEE_DEST, value: nativeFeeHelper.FLAT_FEE_SATS }]
+            feeQuote: { address: FEE_DEST, amount: nativeFeeHelper.FLAT_FEE_SATS }
         })
 
         // The fee leg is on the commit and nowhere else. Asserted on the signed
@@ -258,7 +258,7 @@ describe('Taproot Envelope fee lifecycle across a block gap (§3.5)', function (
         const pair = await envelopeHelper.buildEnvelopePair(addr, {
             action: issueAction(tick),
             rawData: null,
-            customOutputs: []          // deliberately none, on either half
+            feeQuote: null             // deliberately none, on either half
         })
 
         const feeScript = require('bitcoinjs-lib').address.toOutputScript(FEE_DEST, NETWORK_OBJECT)

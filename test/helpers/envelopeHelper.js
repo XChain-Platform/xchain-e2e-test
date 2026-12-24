@@ -124,11 +124,11 @@ module.exports = {
     // commit alone produces no action) has to hold them itself.
     // `action` overrides the FILE composition for callers driving a different action
     // through the envelope (the §3.5 fee-lifecycle drill carries a fee-bearing ISSUE,
-    // which FILE can never be: FILE has no protocol fee at all). `customOutputs`
-    // likewise overrides the discovered native fee output, including with [] for the
+    // which FILE can never be: FILE has no protocol fee at all). `feeQuote`
+    // likewise overrides the discovered native fee output, including with null for the
     // negative case where the commit deliberately carries none.
     async buildEnvelopePair(addressInfo, { name, type, title, memo, rawData, compress = null,
-                                           action: actionOverride = null, customOutputs = null }){
+                                           action: actionOverride = null, feeQuote = undefined }){
         const bitcoin = require('bitcoinjs-lib')
         const action = actionOverride || ("FILE|0|"+name+"|"+type+"|"+title+"|"+memo)
         const payload = (rawData === null || rawData === undefined)
@@ -139,10 +139,10 @@ module.exports = {
         // the funding transaction does in the chunk lanes, so the fee output has to be
         // discovered and passed here rather than left to the reveal.
         const nativeFeeHelper = require('./nativeFeeHelper')
-        let outputs = customOutputs
-        if (outputs === null){
+        let quote = feeQuote
+        if (quote === undefined){
             const feeOutput = await nativeFeeHelper.getNativeFeeOutput(action, addressInfo && addressInfo["address"])
-            outputs = feeOutput ? [feeOutput] : []
+            quote = feeOutput ? { address: feeOutput.address, amount: feeOutput.value } : null
         }
 
         // No UTXO list is passed, so the encoder asks the tracker; on a busy stack the
@@ -158,9 +158,10 @@ module.exports = {
             } catch (e) { /* best effort */ }
             try {
                 built = await encoderConnector.createTx(
-                    [], addressInfo["address"], outputs, action, payload ? payload.toString('binary') : null,
+                    [], addressInfo["address"], [], action, payload ? payload.toString('binary') : null,
                     null, false, "TAPROOT", addressInfo["address"], null, null,
-                    Buffer.from(addressInfo["publicKey"]).toString('hex'), false, compress
+                    Buffer.from(addressInfo["publicKey"]).toString('hex'), false, compress,
+                    quote ? { feeQuote: quote } : {}
                 )
                 break
             } catch (err){

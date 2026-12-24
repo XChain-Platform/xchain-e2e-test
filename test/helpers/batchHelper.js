@@ -42,6 +42,7 @@ module.exports = {
     //   status                  status to wait for (default 'valid'); pass null to
     //                           send and return immediately without waiting
     //   customOutputs           extra transaction outputs (e.g. an exact-size fee output)
+    //   feeQuote               protocol fee for the encoder to place on the action carrier
     //   skipNativeFeeInjection  true to suppress transactionHelper's automatic
     //                           native-fee output on LTC/DOGE
     //   timeout                 wait budget in ms (default 120000; a 250-command batch
@@ -64,7 +65,8 @@ module.exports = {
             opts.customOutputs || [],
             opts.outputType || null,
             opts.compressedPubKey || null,
-            opts.skipNativeFeeInjection === true
+            opts.skipNativeFeeInjection === true,
+            opts.feeQuote ? { feeQuote: opts.feeQuote } : {}
         )
 
         let row = null

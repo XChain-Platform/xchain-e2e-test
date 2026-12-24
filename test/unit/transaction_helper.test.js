@@ -132,6 +132,40 @@ describe('transactionHelper', function () {
         sinon.restore();
     });
     describe('createAndSendTransaction (connector call contract)', function () {
+        it('passes a discovered protocol fee as feeQuote instead of a caller payment', async function () {
+            const ecc = require('tiny-secp256k1');
+            const { ECPairFactory } = require('ecpair');
+            const privKey = Buffer.alloc(32, 0x03);
+            const keyPair = ECPairFactory(ecc).fromPrivateKey(privKey, { network: global.NETWORK_OBJECT });
+            const { address } = bitcoin.payments.p2wpkh({
+                pubkey: keyPair.publicKey,
+                network: global.NETWORK_OBJECT
+            });
+            const nativeFeeHelper = require('../helpers/nativeFeeHelper');
+            sinon.stub(nativeFeeHelper, 'getNativeFeeOutput').resolves({ address: 'fee-destination', value: 100000 });
+            const createTxStub = sinon.stub(global.encoderConnector, 'createTx')
+                .resolves(buildMinimalPsbt(privKey));
+            sinon.stub(global.nodeConnector, 'broadcastTx').resolves('txhash-fee-quote');
+            sinon.stub(global.nodeConnector, 'waitForTx').resolves(true);
+            sinon.stub(global.utxoTrackerConnector, 'getUtxosFromAddress').resolves({ utxos: [] });
+            const dateStub = stubDateNowExpired();
+
+            try {
+                await transactionHelper.createAndSendTransaction(
+                    { address, privateKey: privKey, publicKey: keyPair.publicKey },
+                    'ISSUE|0|FEEQUOTE|1|1|0|test|1'
+                );
+            } finally {
+                dateStub.restore();
+            }
+
+            const args = createTxStub.firstCall.args;
+            assert.deepStrictEqual(args[2], [], 'protocol fee must not be customOutputs');
+            assert.deepStrictEqual(args[14], {
+                feeQuote: { address: 'fee-destination', amount: 100000 }
+            });
+        });
+
         it('calls encoderConnector.createTx with the expected arguments', async function () {
             const ecc    = require('tiny-secp256k1');
             const { ECPairFactory } = require('ecpair');

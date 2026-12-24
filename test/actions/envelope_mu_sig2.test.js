@@ -133,12 +133,14 @@ async function buildMuSig2Pair(modules){
     const action = 'FILE|0|' + fileName + '|text/plain|MuSig2 envelope|co-signed commit and reveal'
     const feeOutput = await nativeFeeHelper.getNativeFeeOutput()
     const built = await encoderConnector.createTx(
-        [utxo], account.address, feeOutput ? [feeOutput] : [], action,
+        [utxo], account.address, [], action,
         BODY.toString('binary'), null, false, 'TAPROOT', account.address, null, null,
         // The envelope's internal key is the account aggregate, so the commit
         // output is a tree-committed P2TR the co-signer can re-derive.
         Buffer.concat([Buffer.from([0x02]), account.aggregateXOnly]).toString('hex'),
-        false, true
+        false, true, feeOutput ? {
+            feeQuote: { address: feeOutput.address, amount: feeOutput.value }
+        } : {}
     )
     return { agentSk, daemonSk, publicKeys, account, fileName, feeOutput, built }
 }

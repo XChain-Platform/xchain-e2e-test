@@ -54,8 +54,9 @@ module.exports = {
         // rebuilds). Skip when the caller opts out (a test deliberately omitting
         // the fee) or already supplied a FEE_DESTINATION output of its own
         // (nativeFeeLive/nativeFeeDispenser pass theirs).
-        let outputs = Array.isArray(customOutputs) ? customOutputs : []
-        if (!skipNativeFeeInjection) {
+        const outputs = Array.isArray(customOutputs) ? customOutputs : []
+        let feeQuote = opts && opts.feeQuote ? opts.feeQuote : null
+        if (!skipNativeFeeInjection && !feeQuote) {
             // getNativeFeeOutput() discovers the stack's real fee mode (env or
             // the indexer feeschedule): returns null on gas-mode chains (BTC),
             // an output on native-fee chains (LTC/DOGE), or THROWS on a fee chain
@@ -71,7 +72,11 @@ module.exports = {
             if (feeOutput) {
                 const alreadyHasFee = outputs.some(o => o && o.address === feeOutput.address)
                 if (!alreadyHasFee) {
-                    outputs = [feeOutput, ...outputs]
+                    // Keep the protocol fee distinct from caller payments. The encoder
+                    // permits feeQuote on a TAPROOT commit, but correctly refuses an
+                    // ordinary customOutput there because the reveal action would not
+                    // receive credit for it.
+                    feeQuote = { address: feeOutput.address, amount: feeOutput.value }
                     console.log('nativeFeeHelper: injected native fee output ' + feeOutput.value + ' sats -> ' + feeOutput.address)
                 }
             }
@@ -86,7 +91,8 @@ module.exports = {
         let lastErr
         for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
             try {
-                return await this['_doCreateAndSendTransaction'](addressInfo, data, rawData, outputs, outputType, compressedPubKey, opts)
+                const buildOptions = feeQuote ? { ...opts, feeQuote } : opts
+                return await this['_doCreateAndSendTransaction'](addressInfo, data, rawData, outputs, outputType, compressedPubKey, buildOptions)
             } catch (err) {
                 if (attempt < MAX_ATTEMPTS && internalIsStaleUtxoError(err)) {
                     // TRAP LOG: capture tracker's view of this address at the
