@@ -48,11 +48,13 @@ function setUpAddressInfo() {
 
 function setUpTransactionFlow() {
     savedGlobals = {
+        NETWORK: global.NETWORK,
         NETWORK_OBJECT: global.NETWORK_OBJECT,
         encoderConnector: global.encoderConnector,
         nodeConnector: global.nodeConnector,
         utxoTrackerConnector: global.utxoTrackerConnector,
     }
+    global.NETWORK = 'regtest'
     global.NETWORK_OBJECT = { ...bitcoin.networks.regtest, dustThreshold: 546 }
 }
 
@@ -73,7 +75,7 @@ function buildMockPsbt() {
             pubkey: testKeyPair.publicKey,
             network: bitcoin.networks.regtest
         }).output,
-        100000
+        100000n
     )
 
     psbt.addInput({
@@ -84,9 +86,9 @@ function buildMockPsbt() {
 
     const data = Buffer.from('ISSUE|0|TEST', 'utf8')
     const opReturnScript = bitcoin.script.compile([bitcoin.opcodes.OP_RETURN, data])
-    psbt.addOutput({ script: opReturnScript, value: 0 })
+    psbt.addOutput({ script: opReturnScript, value: 0n })
 
-    psbt.addOutput({ address: testAddress, value: 90000 })
+    psbt.addOutput({ address: testAddress, value: 90000n })
 
     return psbt.toHex()
 }
@@ -113,12 +115,12 @@ function buildIsolationContext() {
         fundTx.addInput(Buffer.alloc(32, 0), 0)
         fundTx.addOutput(
             bitcoin.payments.p2pkh({ pubkey: kp.publicKey, network: bitcoin.networks.regtest }).output,
-            100000
+            100000n
         )
         psbt.addInput({ hash: fundTx.getHash(), index: 0, nonWitnessUtxo: fundTx.toBuffer() })
         const data = Buffer.from('TEST', 'utf8')
-        psbt.addOutput({ script: bitcoin.script.compile([bitcoin.opcodes.OP_RETURN, data]), value: 0 })
-        psbt.addOutput({ address: addr, value: 90000 })
+        psbt.addOutput({ script: bitcoin.script.compile([bitcoin.opcodes.OP_RETURN, data]), value: 0n })
+        psbt.addOutput({ address: addr, value: 90000n })
         return psbt.toHex()
     }
 
@@ -222,12 +224,12 @@ describe('Transaction Pipeline: standard OP_RETURN flow', function () {
             fundTx.addInput(Buffer.alloc(32, 0), 0)
             fundTx.addOutput(
                 bitcoin.payments.p2pkh({ pubkey: freshKeyPair.publicKey, network: bitcoin.networks.regtest }).output,
-                100000
+                100000n
             )
             psbt.addInput({ hash: fundTx.getHash(), index: 0, nonWitnessUtxo: fundTx.toBuffer() })
             const data = Buffer.from('ISSUE|0|TEST', 'utf8')
-            psbt.addOutput({ script: bitcoin.script.compile([bitcoin.opcodes.OP_RETURN, data]), value: 0 })
-            psbt.addOutput({ address: freshAddress, value: 90000 })
+            psbt.addOutput({ script: bitcoin.script.compile([bitcoin.opcodes.OP_RETURN, data]), value: 0n })
+            psbt.addOutput({ address: freshAddress, value: 90000n })
             const freshPsbtHex = psbt.toHex()
 
             const broadcastTxId = 'txid1' + '00'.repeat(28)

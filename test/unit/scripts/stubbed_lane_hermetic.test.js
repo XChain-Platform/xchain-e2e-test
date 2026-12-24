@@ -113,7 +113,21 @@ describe('stubbed integration lane stays hermetic', () => {
         const config = (await import(pathToFileURL(path.join(REPO_ROOT, 'test', 'mutation', 'stryker.phase2.config.mjs')).href)).default
         const { spec, ignore = [] } = config.mochaOptions
         assert.deepStrictEqual(spec.filter(g => g.startsWith('test/integration/')), HERMETIC_SPECS)
-        assert.deepStrictEqual(ignore, [])
+        assert.deepStrictEqual(ignore.filter(g => !g.startsWith('test/unit/')), [])
+    })
+
+    it('mutation runs leave out only the named source-text tests', async () => {
+        const load = async rel => import(pathToFileURL(path.join(REPO_ROOT, rel)).href)
+        const { SOURCE_TEXT_FILES, SOURCE_TEXT_TESTS, SOURCE_TEXT_GREP } = await load('test/mutation/source_text_tests.mjs')
+        for (const rel of ['stryker.config.mjs', 'test/mutation/stryker.phase2.config.mjs']) {
+            const { ignore, grep } = (await load(rel)).default.mochaOptions
+            assert.deepStrictEqual({ ignore, grep }, { ignore: SOURCE_TEXT_FILES, grep: SOURCE_TEXT_GREP }, rel)
+        }
+        for (const file of SOURCE_TEXT_FILES) assert.ok(fs.existsSync(path.join(REPO_ROOT, file)), file + ' is gone')
+        for (const [file, titles] of Object.entries(SOURCE_TEXT_TESTS)) {
+            const source = fs.readFileSync(path.join(REPO_ROOT, file), 'utf8')
+            for (const title of titles) assert.ok(source.includes(title), file + ' no longer has: ' + title)
+        }
     })
 
     it('every split part of a live root is reached from that root', () => {

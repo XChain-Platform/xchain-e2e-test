@@ -25,11 +25,13 @@ let savedGlobals
 
 function setUpUtxoCache() {
     savedGlobals = {
+        NETWORK: global.NETWORK,
         NETWORK_OBJECT: global.NETWORK_OBJECT,
         encoderConnector: global.encoderConnector,
         nodeConnector: global.nodeConnector,
         utxoTrackerConnector: global.utxoTrackerConnector,
     }
+    global.NETWORK = 'regtest'
     global.NETWORK_OBJECT = { ...bitcoin.networks.regtest, dustThreshold: 546 }
 }
 
@@ -54,12 +56,12 @@ function buildMockPsbt(publicKey, address) {
     fundingTx.addInput(Buffer.alloc(32, 0), 0)
     fundingTx.addOutput(
         bitcoin.payments.p2pkh({ pubkey: publicKey, network: bitcoin.networks.regtest }).output,
-        100000
+        100000n
     )
     psbt.addInput({ hash: fundingTx.getHash(), index: 0, nonWitnessUtxo: fundingTx.toBuffer() })
     const data = Buffer.from('TEST', 'utf8')
-    psbt.addOutput({ script: bitcoin.script.compile([bitcoin.opcodes.OP_RETURN, data]), value: 0 })
-    psbt.addOutput({ address, value: 90000 })
+    psbt.addOutput({ script: bitcoin.script.compile([bitcoin.opcodes.OP_RETURN, data]), value: 0n })
+    psbt.addOutput({ address, value: 90000n })
     return psbt.toHex()
 }
 

@@ -27,6 +27,8 @@ const mockMariadb = {
 const mariadbModule = new Module(mariadbPath, module)
 mariadbModule.exports = mockMariadb
 mariadbModule.loaded  = true
+// The integration fixture reuses a marked stub, so both suites can share a process.
+mariadbModule['_isMock'] = true
 require.cache[mariadbPath] = mariadbModule
 
 delete require.cache[require.resolve('../../../../src/db')]

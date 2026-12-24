@@ -120,8 +120,8 @@
     "test:attest-relay-loop": "mocha --timeout 0 --exit --require ./test/initial_check.test.js test/sdk/attestation_relay_loop_drill.test.js"
   },
   "devDependencies": {
-    "@stryker-mutator/core": "^10.1.1",
-    "@stryker-mutator/mocha-runner": "^10.1.1",
+    "@stryker-mutator/core": "^10.2.0",
+    "@stryker-mutator/mocha-runner": "^10.2.0",
     "acorn": "^8.15.0",
     "brace-expansion": "^5.0.9",
     "chai": "^6.3.0",

@@ -23,6 +23,8 @@
  *   npm run test:mutate:dry-run    # verify config without mutations
  */
 
+import { SOURCE_TEXT_FILES, SOURCE_TEXT_GREP } from './test/mutation/source_text_tests.mjs'
+
 /** @type {import('@stryker-mutator/api/core').PartialStrykerOptions} */
 export default {
   mutate: [
@@ -32,6 +34,8 @@ export default {
   testRunner: 'mocha',
   mochaOptions: {
     spec: ['test/unit/**/*.test.js'],
+    ignore: SOURCE_TEXT_FILES,
+    grep: SOURCE_TEXT_GREP,
   },
   coverageAnalysis: 'perTest',
   timeoutMS: 30000,
@@ -50,5 +54,10 @@ export default {
     break: null,
   },
   tempDirName: '..',
+  // The staged sibling links cannot be copied, so the sandbox stages its own.
+  ignorePatterns: ['/xchain-encoder', '/xchain-hub', '/xchain-sdk'],
+  buildCommand: 'node bin/stage-siblings.js',
+  // This tree has no TypeScript, and the added comment changes pinned file hashes.
+  disableTypeChecks: false,
   cleanTempDir: 'always',
 }
